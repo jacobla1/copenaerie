@@ -5,7 +5,7 @@ Status: `[ ]` to do, `[x]` done. Update this file in the same commit as the work
 | Step | Status | Commit |
 |---|---|---|
 | 0. Groundwork | in progress | |
-| 1. Kongens Nytorv | to do | |
+| 1. Kongens Nytorv | in progress | |
 | 2. Vehicles | to do | |
 | 3. Trees and greenery | to do | |
 | 4. Rooftops | to do | |
@@ -48,17 +48,19 @@ For orientation, ms per frame on the development Mac on 14 December 2026 (1400 Ã
 
 ## 1. Kongens Nytorv
 
-Today: a flat aerial photo with about five trees and no statue.
+Statue and square built; building fronts still to do.
 
-- [ ] Measure the square from the aerial photo and the laser scan
-- [ ] Sculpt Christian V on horseback and the four figures round the plinth (same method as `tools/gefion.mjs`)
-- [ ] The raised oval garden, hedges and paving rings
-- [ ] The rings of young trees, placed from the aerial photo
-- [ ] Benches, lamps, the kiosk and the metro entrances
+- [x] Measure the square from the aerial photo and the laser scan
+- [x] Sculpt Christian V on horseback and the four figures round the plinth (same method as `tools/gefion.mjs`)
+- [x] The raised oval garden, hedges and paving rings
+- [x] The rings of young trees, placed from the aerial photo
+- [x] Benches, lamps, the kiosk and the metro entrances
+- [ ] Closer to the real statue, from the photographs on Wikimedia Commons (Category:Christian V (equestrian statue)): Envy should lie on his back with one leg raised to the horse's belly and his head over the front edge; the pedestal is round-ended sandstone with coats of arms on the ends; the fence stands on stone posts
+- [ ] The metro's other surface parts checked against photographs: stairwells and skylight are still simplified
 - [ ] Hotel d'Angleterre's front
 - [ ] Magasin du Nord's front
 - [ ] Charlottenborg's front
-- [ ] Collisions, and the square as a landmark in the hunt
+- [x] Collisions, and the square as a landmark in the hunt
 
 The Royal Theatre is already done.
 
@@ -109,5 +111,7 @@ Today: the windows are good, but walls are plain and some are blank.
 
 ## Log
 
+- **2026-12-14:** Kongens Nytorv corrected against photographs: the king resculpted (helmet, face, mantle, baton, saddlecloth), the kiosk rebuilt, and the metro lift moved to its real place as a glass tower. What had been taken for the lift is a food stand. `tools/christian5.mjs` had a wrong term in its triangle reduction (`q[8]*z`, now `2*q[8]*z`), which had roughened the whole sculpture.
+- **2026-12-14:** Kongens Nytorv statue (`tools/christian5.mjs` â†’ `data/christian5.bin.gz`), pedestal, Krinsen garden, double tree rings, benches, lamps, kiosk, metro entrances, collisions and hunt landmark built (building fronts still to do).
 - **2026-12-14:** `CLAUDE.md` (also linked as `AGENTS.md` and `GEMINI.md` for other tools), `tools/shots.py` and `tools/sculpt_preview.py` added.
 - **2026-12-14:** plan written. Before it: the Gefion Fountain in 3D (`2bba699`) and better water (`490525b`).
