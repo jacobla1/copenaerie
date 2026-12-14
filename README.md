@@ -6,7 +6,7 @@ This is the city sibling of [Aerie](https://github.com/jacobla1/aerie). The glid
 
 ## Run
 
-The page loads `data/city.json`, `data/roofs.bin.gz` and the aerial photo tiles in `data/ortho/`, so serve the folder over HTTP rather than opening the file directly:
+The page loads `data/city.json`, `data/roofs.bin.gz`, `data/gefion.bin.gz` and the aerial photo tiles in `data/ortho/`, so serve the folder over HTTP rather than opening the file directly:
 
 ```sh
 python3 -m http.server 8765
@@ -58,6 +58,7 @@ Roofs carry about 17,000 chimneys, found where the raw laser scan stands well ab
 - **Skuespilhuset:** plain dark brick over a glazed ground floor, with a ribbon of glass round the top floor and the stage tower as a plain block of banded brown brick, 32 m high.
 - **Holmens Kirke:** red brick under slate, with one row of tall round-arched windows, a Dutch Renaissance gable at the end of each arm of the cross (the brick stepped in three stages with sandstone scrolls, cornices, pilasters, obelisks and a round window, rising to a round-topped crown at 21 m), and its copper flèche on the crossing, all fitted to the laser scan.
 - **Amalienborg:** the four palaces in pale stone under their slate roofs from the laser scan (OpenStreetMap's blocks over them are dropped), with a rusticated ground floor, the tall windows of the main floor under their hoods, and the top floor.
+- **The Gefion Fountain:** Gefion with her whip behind the plough and the four oxen in green bronze, on the rocks in their granite bowl; the water spills over two sills into the lower pool between two spouting serpents, with the ramp round it up to Gefionbroen. The basins and levels follow the 10 cm aerial photo and the laser scan. The oblique photos are pixelated there, so the sculpture is modelled by eye from photographs (`tools/gefion.mjs`) and is a likeness, not a scan.
 - **Rosenborg:** red brick under green copper roofs and spires.
 - **Den Sorte Diamant:** the black block leaning 4 m out over the quay, in bands of black stone and dark glass, split by the glazed wedge of the atrium, with the bridges across Christians Brygge to the glazed 1968 wing, fitted to the laser scan and the oblique photos.
 - **Nationalbanken:** the 20 m block of dark glass between marble ends, its two courtyards and the walled garden, measured from the laser scan.
@@ -84,6 +85,7 @@ python3 tools/fetch_geodk.py    # GeoDanmark kerb lines and masts into tools/raw
 node tools/build.mjs            # first pass writes tools/raw/walls.json
 python3 tools/facades_dk.py     # facade colours into tools/raw/facades.json
 node tools/build.mjs            # writes data/city.json (3.8 MB, 1.3 MB gzipped) and data/roofs.bin.gz (4.1 MB)
+node tools/gefion.mjs           # sculpts the Gefion Fountain's bronze into data/gefion.bin.gz (0.4 MB); needs no downloads
 node tools/course.mjs           # checks the race course against the roofs and draws tools/raw/course*.png
 ```
 

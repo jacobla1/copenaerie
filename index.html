@@ -250,7 +250,7 @@ const LANDMARKS = [
   [-392,-942, 65, 'The National Gallery', 'Statens Museum for Kunst', 'Denmark’s national gallery, opened in 1896 on the old ramparts.'],
   [610.7,-1279.5, 235, 'Kastellet', '', 'A star-shaped fortress of 1626, still used by the army.'],
   [903,-1473.1, 60, 'The Little Mermaid', 'Den Lille Havfrue', 'Edvard Eriksen’s statue of 1913, just 1.25 m tall, on a rock off Langelinie.'],
-  [835,-898, 55, 'The Gefion Fountain', 'Gefionspringvandet', 'The goddess Gefion ploughs Zealand out of Sweden with her four sons turned into oxen.', 40],
+  [819.1,-1069.2, 13, 'The Gefion Fountain', 'Gefionspringvandet', 'The goddess Gefion ploughs Zealand out of Sweden with her four sons turned into oxen.'],
   [-1595,703, 42, 'The Planetarium', 'Tycho Brahe Planetarium', 'A slanted brick cylinder on the edge of Sankt Jørgens Sø, 1989.'],
   [993.4,629.7, 90, 'Christiania', 'Fristaden Christiania', 'A freetown in old army barracks since 1971.'],
   [262,580, 70, 'Knippelsbro', '', 'The 1937 bascule bridge between Slotsholmen and Christianshavn.'],
@@ -409,7 +409,8 @@ const depthMat = new THREE.ShaderMaterial({ vertexShader:`void main(){ gl_Positi
 //   1 classic facade, 2 modern facade, 3 glass, 4 plain/shed, 5 Christiansborg's palace, 6 black stone and glass,
 //   7 Amalienborg's palaces, 8 church, 10 tiled roof, 11 flat roof, 12 metal roof,
 //   13 landmark masonry, 14 landmark copper, 15 granite quay, 16 bridge, 17 roof or deck draped with the aerial photo,
-//   18 street lamp glow, 19 plain matte (chimneys, gutters, small street furniture)
+//   18 street lamp glow, 19 plain matte (chimneys, gutters, small street furniture), 20 raised ground draped with the photo,
+//   21 wet bronze (its occlusion in aWin.w), 22 rock
 const cityVS = `attribute vec4 aWin; attribute vec4 aInfo; attribute vec3 aCol;
   varying vec3 vW; varying vec3 vN; varying vec3 vCol; varying vec4 vWin; varying vec4 vInfo;
   void main(){ vec4 wp=modelMatrix*vec4(position,1.0); vW=wp.xyz; vN=normal; vCol=aCol; vWin=aWin; vInfo=aInfo; gl_Position=projectionMatrix*viewMatrix*wp; }`;
@@ -433,7 +434,13 @@ const cityMat = new THREE.ShaderMaterial({
       // the epsilon keeps a sub-pixel triangle's face normal from normalising zero to NaN, which the bloom would spread into a black square
       vec3 pho = photo(vW.xz), fn = normalize(cross(dFdx(vW), dFdy(vW)) + vec3(0.0, 1e-7, 0.0));
       float fwH = fwidth(h), fwU = fwidth(vWin.x);
-      if (kind > 18.5){
+      if (kind > 21.5){
+        alb *= 0.72 + 0.36*vnoise(vec2(vW.x + vW.y*0.7, vW.z - vW.y*0.6)*2.3) + 0.2*vnoise(vec2(vW.x - vW.y, vW.z + vW.y)*9.0);
+      } else if (kind > 20.5){
+        alb *= 0.7 + 0.35*vnoise(vec2((vW.x + vW.z)*5.0, vW.y*1.3)) + 0.25*vnoise(vec2((vW.x - vW.z)*13.0, vW.y*5.0));
+      } else if (kind > 19.5){
+        alb = pho*vec3(0.74,0.69,0.64);   // as groundMat does
+      } else if (kind > 18.5){
         alb *= 0.9 + 0.2*vnoise(vec2(vW.x + vW.z, vW.y)*3.0);
       } else if (kind > 17.5){
         alb = vec3(1.0);
@@ -631,7 +638,12 @@ const cityMat = new THREE.ShaderMaterial({
       } else {
         alb *= 0.8 + 0.25*step(0.06, fract(vW.y*2.2)) * step(0.04, fract((vW.x+vW.z)*0.9));
       }
-      float sh = shadowAt(vW, n);
+      // the raised ground is nearly flat and casts shadows itself: lift the lookup clear of it, or the low sun stripes it
+      float sh = shadowAt(kind > 19.5 && kind < 20.5 ? vW + vec3(0.0, 0.14, 0.0) : vW, n);
+      if (kind > 20.5 && kind < 21.5){ // the bronze is small and round enough to show the shadow map's texels: blur them
+        vec3 sa = normalize(vec3(-uSunDir.z, 0.0, uSunDir.x))*0.11, sb = cross(normalize(sa), uSunDir)*0.11;
+        sh = (sh*2.0 + shadowAt(vW + sa + sb, n) + shadowAt(vW + sa - sb, n) + shadowAt(vW - sa + sb, n) + shadowAt(vW - sa - sb, n))/6.0;
+      }
       float ndl = max(dot(n, uSunDir), 0.0);
       float ao = kind < 9.5 || kind > 12.5 ? mix(0.42, 1.0, smoothstep(0.0, 9.0, h)) : 1.0;
       vec3 amb = mix(vec3(0.11,0.09,0.08), vec3(0.20,0.25,0.40), n.y*0.5+0.5);
@@ -641,9 +653,10 @@ const cityMat = new THREE.ShaderMaterial({
       vec3 col = alb*(sunL + ambL);
       // the photo already holds the midday light, so our evening sun only shades it
       if (kind > 17.5 && kind < 18.5) col = vec3(5.0, 3.4, 1.7);
-      else if (kind > 16.5) col = alb*(nightAmb(vec3(0.66,0.66,0.72)) + vec3(1.0,0.82,0.62)*(0.36*ndl*sh/max(uSunDir.y+0.35,0.5))*dayK());
+      else if (kind > 19.5 && kind < 20.5) col = alb*(nightAmb(vec3(0.66,0.66,0.72)) + vec3(1.0,0.82,0.62)*0.42*sh*ndl/max(uSunDir.y,0.1)*dayK());
+      else if (kind > 16.5 && kind < 19.5) col = alb*(nightAmb(vec3(0.66,0.66,0.72)) + vec3(1.0,0.82,0.62)*(0.36*ndl*sh/max(uSunDir.y+0.35,0.5))*dayK());
       // at night: floodlit landmarks, and the light of shops and lamps on the lower walls
-      if (kind > 12.5 && kind < 14.5) col += alb*vec3(1.0,0.8,0.55)*uNight*0.7;
+      if (kind > 12.5 && kind < 14.5 || kind > 20.5) col += alb*vec3(1.0,0.8,0.55)*uNight*(kind > 21.5 ? 0.3 : kind > 20.5 ? 0.5 : 0.7);
       if (kind < 4.5) col += alb*vec3(1.0,0.62,0.3)*uNight*0.3*(1.0 - smoothstep(0.0, 7.0, h));
       // the opening's inner sides: sunlit only where they turn to the sun, and half hidden from the sky
       col = mix(col, alb*(uSunCol*max(dot(revN, uSunDir), 0.0)*sh*0.8 + ambL*0.5), rev);
@@ -659,6 +672,7 @@ const cityMat = new THREE.ShaderMaterial({
       col = mix(col, glass, win);
       col = mix(col, fcol*(sunL*recSh + ambL*0.9), frame);
       if (kind > 11.5 && kind < 12.5 || kind > 13.5 && kind < 14.5) col += uSunCol*pow(max(dot(R,uSunDir),0.0), 24.0)*0.18*sh*alb.g*3.0;
+      if (kind > 20.5 && kind < 21.5) col += (sky*(0.1 + 0.9*pow(clamp(1.0-dot(n,V),0.0,1.0), 3.0))*0.42 + uSunCol*pow(max(dot(R,uSunDir),0.0), 30.0)*0.35*sh)*vWin.w;
       // max() drops a stray NaN (IEEE maxNum), which the bloom would otherwise smear into a black square
       gl_FragColor = vec4(min(max(applyFog(col, vW), vec3(0.0)), vec3(64.0)), 1.0);
     }`
@@ -809,6 +823,56 @@ const waterMat = new THREE.ShaderMaterial({
       float glint = smoothstep(0.6, 0.95, vnoise(p*3.4 + vec2(uTime*0.9, -uTime*0.6)))*pow(rs, 36.0);
       col += uSunCol*(pow(rs,260.0)*3.0 + pow(rs,20.0)*0.04 + pow(rs,7.0)*0.05 + glint*1.4)*sh;
       gl_FragColor = vec4(applyFog(col, vW), 1.0);
+    }`
+});
+
+// The Gefion Fountain's water. aK: 0 a pool or 1 a falling sheet; foam (pool) or how far down it has fallen (sheet),
+// 0..1; metres along the lip.
+const fountainFS = COMMON + `varying vec3 vW; varying vec3 vK;
+    void main(){
+      vec3 V = normalize(cameraPosition - vW), up = vec3(0.0,1.0,0.0);
+      float sh = shadowAt(vW + up*0.1, up);
+      vec3 white = vec3(0.8,0.85,0.88)*(nightAmb(vec3(0.5,0.56,0.7)) + uSunCol*0.16*sh) + vec3(1.0,0.82,0.58)*0.3*uNight;
+      if (vK.x < 0.5){
+        vec2 p = vW.xz, q = mat2(0.8,0.6,-0.6,0.8)*p*2.1 + vec2(uTime*0.7, -uTime*0.5), q2 = mat2(0.35,-0.94,0.94,0.35)*p*5.3 - vec2(uTime*1.1, uTime*0.8);
+        vec2 g = vec2(vnoise(q+vec2(0.2,0.0))-vnoise(q-vec2(0.2,0.0)), vnoise(q+vec2(0.0,0.2))-vnoise(q-vec2(0.0,0.2)))*0.26
+               + vec2(vnoise(q2+vec2(0.2,0.0))-vnoise(q2-vec2(0.2,0.0)), vnoise(q2+vec2(0.0,0.2))-vnoise(q2-vec2(0.0,0.2)))*0.2;
+        vec3 n = normalize(vec3(-g.x*(1.0+vK.y), 1.0, -g.y*(1.0+vK.y))), R = reflect(-V, n);
+        float fr = 0.05 + 0.95*pow(clamp(1.0 - dot(n,V), 0.0, 1.0), 5.0);
+        vec3 body = vec3(0.075,0.085,0.078)*(0.6+0.8*vnoise(p*1.9))*nightAmb(vec3(0.6,0.64,0.75));
+        vec3 col = mix(body, skyCol(normalize(vec3(R.x, abs(R.y)+0.12, R.z)))*0.75, clamp(fr*0.8 + 0.07, 0.0, 1.0));
+        col += uSunCol*pow(max(dot(R,uSunDir),0.0), 180.0)*2.0*sh;
+        float f = vnoise(p*5.0 + vec2(uTime*0.9, uTime*0.4))*0.6 + vnoise(p*13.0 - vec2(uTime*1.3, uTime))*0.4;
+        col = mix(col, white, smoothstep(1.0 - vK.y, 1.25 - vK.y*0.9, f + 0.25*vK.y)*min(vK.y*1.4, 0.9));
+        gl_FragColor = vec4(applyFog(col, vW), 1.0);
+      } else {
+        // the sheet breaks into strands as it falls
+        float v = vK.y, z = vK.z;
+        float st = vnoise(vec2(z*8.0, v*1.3 - uTime*2.6))*0.55 + vnoise(vec2(z*21.0, v*2.6 - uTime*4.2))*0.45;
+        float a = smoothstep(0.2 + 0.2*v, 0.72, st + 0.16*v)*0.85 + 0.1;
+        gl_FragColor = vec4(applyFog(white*(0.8 + 0.35*st), vW), a);
+      }
+    }`;
+const fountainVS = `attribute vec3 aK; varying vec3 vW; varying vec3 vK; void main(){ vec4 wp=modelMatrix*vec4(position,1.0); vW=wp.xyz; vK=aK; gl_Position=projectionMatrix*viewMatrix*wp; }`;
+const poolMat = new THREE.ShaderMaterial({ uniforms:U, vertexShader:fountainVS, fragmentShader:fountainFS, side:THREE.DoubleSide });
+const fallMat = new THREE.ShaderMaterial({ uniforms:U, vertexShader:fountainVS, fragmentShader:fountainFS, side:THREE.DoubleSide, transparent:true, depthWrite:false });
+// Its jets: every drop flies a parabola from `position` at speed aV, over and over. aT: flight time, start, drop size in metres.
+const sprayMat = new THREE.ShaderMaterial({
+  uniforms:Object.assign({ uPx:{value:900} }, U), transparent:true, depthWrite:false,
+  vertexShader:`attribute vec3 aV; attribute vec3 aT; uniform float uTime; uniform float uPx; varying float vA; varying vec3 vW;
+    void main(){
+      float k = fract(uTime/aT.x + aT.y), t = k*aT.x;
+      vec3 p = position + aV*t + vec3(0.0, -4.905*t*t, 0.0);
+      vW = p; vec4 mv = viewMatrix*vec4(p, 1.0);
+      float px = projectionMatrix[1][1]*uPx*0.5*aT.z*(0.6 + 0.9*k)/max(-mv.z, 0.1);
+      vA = smoothstep(0.0, 0.06, k)*(1.0 - smoothstep(0.75, 1.0, k))*clamp(px/1.5, 0.0, 1.0)*smoothstep(0.4, 1.6, -mv.z);
+      gl_PointSize = clamp(px, 1.5, 40.0); gl_Position = projectionMatrix*mv;
+    }`,
+  fragmentShader: COMMON + `varying float vA; varying vec3 vW;
+    void main(){
+      float a = smoothstep(0.5, 0.1, length(gl_PointCoord - 0.5))*vA*0.55; if (a < 0.01) discard;
+      vec3 col = vec3(0.8,0.85,0.88)*(nightAmb(vec3(0.55,0.6,0.74)) + uSunCol*0.16*shadowAt(vW, vec3(0.0,1.0,0.0))) + vec3(1.0,0.82,0.58)*0.35*uNight;
+      gl_FragColor = vec4(applyFog(col, vW), a);
     }`
 });
 
@@ -1036,6 +1100,20 @@ async function loadRoofs(){
     return { a:new Int16Array(buf), u:new Uint16Array(buf), i:2 };
   } catch(e){ return null; }
 }
+// The Gefion Fountain's bronze group, sculpted by tools/gefion.mjs (which describes the file).
+async function loadGefion(){
+  try {
+    const r=await fetch('data/gefion.bin.gz'); if (!r.ok) return null;
+    let b=await r.arrayBuffer(); const h=new Uint8Array(b, 0, 2);
+    if (h[0]===0x1f && h[1]===0x8b){
+      if (typeof DecompressionStream==='undefined') return null;
+      b=await new Response(new Blob([b]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
+    }
+    const [nv, nt]=new Uint32Array(b, 0, 2), pad=n=>(n+3)&~3; let o=8;
+    const take=(A,n)=>{ const a=new A(b, o, n); o+=pad(n*A.BYTES_PER_ELEMENT); return a; };
+    return { nv, pos:take(Int16Array,nv*3), nor:take(Int8Array,nv*3), ao:take(Uint8Array,nv), pat:take(Uint8Array,nv), idx:take(nv>65535 ? Uint32Array : Uint16Array, nt*3) };
+  } catch(e){ return null; }
+}
 // Real facade colours from the 2025 oblique photos (tools/facades_dk.py): per building, one RGB565 per wall segment.
 async function loadFacades(){
   try {
@@ -1258,12 +1336,16 @@ function decodeSpans(a){
     const np=a[i+10]; i+=11; for (let j=0;j<np;j++) b.piers.push(a[i++]/10);
     const [rings, ni]=decodeRings(a, i); i=ni; b.r=rings[0];
     const L=Math.hypot(b.ux,b.uz); b.ux/=L; b.uz/=L;
+    if (Math.hypot(b.cx-847.5, b.cz+1091.4)<4) b.west=6.0;   // Gefionbroen starts from the fountain's raised terrace
     b.rise=b.clear+b.thick-GROUND; b.ramp=Math.min((b.pb-b.pa)/2, Math.max(6, b.rise/0.14));
     out.push(b);
   }
   return out;
 }
-function deckTop(b, s){ const k=clamp(Math.min(s-b.pa, b.pb-s)/b.ramp, 0, 1); return GROUND + b.rise*k*k*(3-2*k); }
+function deckTop(b, s){
+  if (b.west){ const k=clamp((b.pb-s)/24, 0, 1); return GROUND + (b.west-GROUND)*k*k*(3-2*k); }
+  const k=clamp(Math.min(s-b.pa, b.pb-s)/b.ramp, 0, 1); return GROUND + b.rise*k*k*(3-2*k);
+}
 // Across-deck extent of the outline at distance s along the axis, or null past its ends.
 function deckWidth(b, s){
   const r=b.r, n=r.length/2; let t0=Infinity, t1=-Infinity;
@@ -1277,7 +1359,7 @@ function deckWidth(b, s){
 
 async function generate(){
   setLoad('Fetching the city', 0.05);
-  const roofsP = loadRoofs(), facadesP = loadFacades();
+  const roofsP = loadRoofs(), facadesP = loadFacades(), gefionP = loadGefion();
   const res = await fetch('data/city.json');
   if (!res.ok) throw new Error('city data '+res.status);
   city = await res.json();
@@ -1396,6 +1478,7 @@ async function generate(){
 
   buildSpires();
   buildLandmarks();
+  buildGefion(await gefionP);
   buildLamps();
   buildChimneys();
   setLoad('Kerbs, cars and bikes', 0.62); await tick();
@@ -1793,7 +1876,7 @@ function updateMovers(){
   }
   for (const r of movers.riders){
     const b=r.b, L=b.pb-b.pa+10, u=(T*r.speed/L + r.s0) % 1, s=r.dir>0 ? b.pa-5+u*L : b.pb+5-u*L;
-    const x=b.cx+b.ux*s-b.uz*r.lane, z=b.cz+b.uz*s+b.ux*r.lane, y=(s>b.pa && s<b.pb ? deckTop(b, s) : GROUND)-GROUND;
+    const x=b.cx+b.ux*s-b.uz*r.lane, z=b.cz+b.uz*s+b.ux*r.lane, y=(s>b.pa && s<b.pb ? deckTop(b, s) : s<=b.pa && b.west || GROUND)-GROUND;
     const yaw=Math.atan2(b.uz*r.dir, b.ux*r.dir);
     r.m.position.set(x, y, z); r.m.rotation.set(0, -yaw, 0);
   }
@@ -2035,6 +2118,190 @@ function buildLandmarks(){
   if (H.glass) for (const g of H.glass){ const r=new Float32Array(g), T=tileFor(...centroid(r)), o=ringArea(r)<0 ? insetRing(r, 0.15) : insetRing(r, -0.15);
     walls(T, o, GROUND, GROUND+4.4, [34,42,48], 3, 0.2, 4.4, 1); walls(T, o, GROUND+10.72, GROUND+13.4, [58,64,66], 3, 0.5, 2.68, 5); }
   if (H.skuetower) buildSkueTower();
+}
+// The Gefion Fountain (Anders Bundgaard, 1908), traced from the aerial photo and the laser scan in its own axes:
+// u runs down the fountain the way the oxen pull (south-south-west), w to the east, from (819,-1070). A ramp climbs from
+// the street round the basins to Gefionbroen; the water drops from the basin behind the statue past its granite bowl,
+// over two sills, into a clover-shaped pool. The bronze group comes from data/gefion.bin.gz.
+const GEF = (()=>{
+  const hx=-0.31592, hz=0.94878, at=(u,w)=>[819+hx*u+hz*w, -1070+hz*u-hx*w], uw=(x,z)=>[hx*(x-819)+hz*(z+1070), hz*(x-819)-hx*(z+1070)];
+  const on=(P,u)=>{ if (u<=P[0][0]) return P[0][1]; for (let i=1;i<P.length;i++) if (u<=P[i][0]){ const [a,b]=P[i-1], [c,d]=P[i]; return c===a ? d : b+(d-b)*(u-a)/(c-a); } return P[P.length-1][1]; };
+  // corners cut twice (Chaikin), for a closed outline
+  const round=(P,n)=>{ for (;n--;) P=P.flatMap((p,i)=>{ const q=P[(i+1)%P.length]; return [[p[0]*0.75+q[0]*0.25,p[1]*0.75+q[1]*0.25],[p[0]*0.25+q[0]*0.75,p[1]*0.25+q[1]*0.75]]; }); return P; };
+  // the basins' parapet, down the east side and back up the west
+  const rim=round([[-14,2],[-13.4,3.7],[-12.7,5.1],[-11.4,6.4],[-9.4,7.05],[-6,7.15],[0,7.15],[4,6.95],[7,6.35],[10,5.55],[14,4.8],[17,4.35],[18.8,4.25],[20,5.1],[21.5,6],[23.5,6.1],[25.1,5.1],[26,3.7],[27.5,3.2],[29,2.6],[30.3,1.1],[30.9,-1.5],
+    [30.5,-4],[29.6,-6],[28,-7],[26.3,-7.2],[25,-7.9],[23.5,-9.3],[21.5,-9.8],[19.6,-9.2],[18.4,-7.6],[16,-7.4],[10,-7.4],[4,-7.2],[0,-7.05],[-4,-6.9],[-8,-6.5],[-10.4,-6],[-12.4,-4.7],[-13.5,-3.1],[-14.1,-1]], 2);
+  let lo=0, hi=0; rim.forEach((p,i)=>{ if (p[0]<rim[lo][0]) lo=i; if (p[0]>rim[hi][0]) hi=i; });
+  const n=rim.length, E=[], W=[]; for (let i=lo;;i=(i+1)%n){ E.push(rim[i]); if (i===hi) break; } for (let i=lo;;i=(i+n-1)%n){ W.push(rim[i]); if (i===hi) break; }
+  for (const S of [E,W]) for (let i=1;i<S.length;i++) if (S[i][0]<=S[i-1][0]) S[i]=[S[i-1][0]+0.01,S[i][1]];
+  const east=u=>on(E,u), west=u=>on(W,u);
+  // the ramp's height, and the edges where it ends in a wall or runs out into the street
+  const ramp=[[-23,6.2],[-17,5.88],[-13,5.53],[-9,5.1],[-5,4.66],[-1,4.26],[3,3.85],[7,3.5],[11,3.15],[15,2.85],[19,2.65],[23,2.4],[27,2.18],[31,2.0],[34,1.9]];
+  const wallW=[[-22.65,-0.5],[-22.3,-3],[-21.6,-4.8],[-20.4,-6.9],[-18.6,-9],[-16.6,-10.8],[-14,-12.2],[-11,-13.2],[-7,-13.8],[0,-14],[6,-14.2],[9,-14.4]];
+  const wallE=[[-22.65,0.5],[-22.4,2.5],[-21.9,4.6],[-21,6.9],[-20,8.2],[-15.9,12.7],[-14.6,13.8],[-12.6,14.9],[-10,15.6],[-7,15.8],[-4.5,15.5],[-3.2,15.1]];
+  const outW=[...wallW,[10,-16.5],[13,-19],[20,-20.5],[33,-20]], inW=[[9,-14.3],[10,-13.5],[14,-13],[33,-12]];
+  const outE=[...wallE.slice(0,9),[-8,15.75],[-6,17.5],[-3,20],[2,22],[12,22],[20,20],[33,18]], inE=[[-8,15.7],[-3,15],[2,13],[8,10],[16,8.5],[24,8],[33,8]];
+  const top=(u,w)=>{ const y=on(ramp,u); let k=0;
+    if (w>0 && u>-8){ const a=on(inE,u), b=on(outE,u); k=clamp((w-a)/(b-a),0,1); } else if (w<0 && u>9){ const a=on(inW,u), b=on(outW,u); k=clamp((a-w)/(a-b),0,1); }
+    return Math.max(GROUND + (y-GROUND)*(1-k*k*(3-2*k)), GROUND) - (k>0.98 ? 0.03 : 0); };
+  const lip1=w=>10.9-2.0*((w+1)/6.2)**2, lip2=w=>15.4-1.3*((w+1.3)/6)**2;
+  const inside=(u,w)=>u>rim[lo][0] && u<rim[hi][0] && w>west(u) && w<east(u);
+  // the part of the street to leave out: the lower pool and the basin above it, to the middle of their parapet
+  const pool=new Float32Array([...E.filter(p=>p[0]>12), ...W.filter(p=>p[0]>12).reverse()].flatMap(([u,w])=>at(u,w)));
+  return { hx, hz, at, uw, on, round, rim, east, west, top, wallW, wallE, outW, outE, lip1, lip2, inside, pool, u0:rim[lo][0], u1:rim[hi][0] };
+})();
+let fountain = null;
+function buildGefion(bronze){
+  const { hx, hz, at, uw, on, round, rim, east, west, top, wallW, wallE, outW, outE, lip1, lip2, inside, u0, u1 }=GEF;
+  const T=tileFor(819,-1070), P=(u,w,y)=>{ const [x,z]=at(u,w); return [x,y,z]; }, dir=(du,dw,dy)=>[hx*du+hz*dw, dy, hz*du-hx*dw];
+  const granite=[158,148,136], dark=[104,98,90], gravel=[196,190,180], wet=[58,60,58];
+  const Y0=5.4, Y1=3.5, Y2=2.75, Y3=1.7, YB=5.56;                  // water: behind the statue, two steps, the pool, the bowl
+
+  // the ramp, in strips either side of the basins
+  const us=[...new Set([...Array.from({length:94},(_,i)=>-22.6+i*0.6), u0, u1, ...wallW.map(p=>p[0]), ...wallE.map(p=>p[0])].map(u=>+u.toFixed(3)))].sort((a,b)=>a-b);
+  const strip=(a, b, w0, w1, K)=>{ for (let k=0;k<K;k++){ const f=(u,t)=>{ const l=w0(u), r=w1(u), w=l+(r-l)*t; return P(u,w,top(u,w)); };
+    quad(T, [f(a,k/K),f(b,k/K),f(b,(k+1)/K),f(a,(k+1)/K)], [0,1,0], gravel, 20, 0); } };
+  for (let i=0;i+1<us.length;i++){ const a=us[i], b=us[i+1], oW=u=>on(outW,u), oE=u=>on(outE,u);
+    if (b<=u0+0.001 || a>=u1-0.001) strip(a, b, oW, oE, 8); else { strip(a, b, oW, west, 5); strip(a, b, east, oE, 5); } }
+
+  // a wall swept along a line of [u,w]: prof is [offset to the left-hand normal, height(u,w), colour, kind] from its outer foot
+  // over the top; lines run so that their outer side is on that normal
+  const sweep=(L, closed, prof)=>{
+    const m=L.length, N=L.map((p,i)=>{ const a=L[closed ? (i+m-1)%m : Math.max(i-1,0)], b=L[closed ? (i+1)%m : Math.min(i+1,m-1)], du=b[0]-a[0], dw=b[1]-a[1], l=Math.hypot(du,dw)||1; return [-dw/l, du/l]; });
+    const pt=(i,[o,y])=>{ const u=L[i][0]+N[i][0]*o, w=L[i][1]+N[i][1]*o; return P(u, w, typeof y==='function' ? y(L[i][0],L[i][1]) : y); };
+    for (let i=0;i<(closed ? m : m-1);i++){ const j=(i+1)%m;
+      for (let k=0;k+1<prof.length;k++){ const A=pt(i,prof[k]), B=pt(j,prof[k]), C=pt(j,prof[k+1]), D=pt(i,prof[k+1]), dy=(D[1]-A[1]+C[1]-B[1])/2, o=prof[k+1][0]-prof[k][0];
+        const nu=(N[i][0]+N[j][0])/2, nw=(N[i][1]+N[j][1])/2; quad(T, [A,B,C,D], dir(nu*dy, nw*dy, -o), prof[k+1][2], prof[k+1][3], 0); } }
+  };
+  // the terrace's wall toward the moat, with its parapet of rough granite posts; toward the bushes it only shows on top
+  const post=(u,w)=>{ const [x,z]=at(u,w), y=top(u,w); box(T, x, z, Math.atan2(hz,hx), 0.27, 0.27, y-0.2, y+1.12, dark, 22); };
+  const outer=[[0.24,-0.4],[0.24,(u,w)=>top(u,w)+0.78,dark,15],[-0.2,(u,w)=>top(u,w)+0.78,granite,22],[-0.2,(u,w)=>top(u,w)-0.1,dark,22]];
+  const fine=L=>{ const o=[]; for (let i=0;i+1<L.length;i++){ const c=Math.max(1,Math.round(Math.hypot(L[i+1][0]-L[i][0],L[i+1][1]-L[i][1])/1.4)); for (let k=0;k<c;k++) o.push([L[i][0]+(L[i+1][0]-L[i][0])*k/c, L[i][1]+(L[i+1][1]-L[i][1])*k/c]); } o.push(L[L.length-1]); return o; };
+  const north=fine([...wallW.slice().reverse(), ...wallE.slice(0,5)]), south=fine(wallE.slice(5));
+  for (const L of [north, south]){ const a=L[0], b=L[1], c=uw(819,-1070);
+    // outward is away from the basins
+    const q=[-(b[1]-a[1]), b[0]-a[0]], out=q[0]*(a[0]-c[0])+q[1]*(a[1]-c[1])>0; sweep(out ? L : L.slice().reverse(), false, outer);
+    for (let i=0;i<L.length;i+=2) post(...L[i]); }
+  // the basins' parapet: a rounded granite coping, high round the basin behind the statue, then stepping down with the ramp
+  const rimTop=u=>{ const k=clamp((u+0.6)/1.4,0,1), low=Math.max(on([[-23,6.2],[-1,4.26],[7,3.5],[15,2.85],[23,2.4],[31,2.0]],u)+0.34, 2.46); return 6.0+(low-6.0)*k; };
+  sweep(rim, true, [[0.36,(u,w)=>Math.min(top(u,w),rimTop(u))-0.25],[0.36,u=>rimTop(u)-0.2,dark,22],[0.46,u=>rimTop(u)-0.16,granite,22],[0.42,u=>rimTop(u)-0.04,granite,22],[0.26,u=>rimTop(u),granite,22],[-0.26,u=>rimTop(u),granite,22],[-0.42,u=>rimTop(u)-0.05,granite,22],[-0.42,u=>rimTop(u)-0.22,granite,22],[-0.3,u=>rimTop(u)-0.24,dark,22],[-0.3,1.2,dark,22]]);
+
+  // water, as grids across each basin: the surface goes in its own mesh, a dark floor under it into the city tile
+  const poolG={ p:[], k:[], i:[] }, fallG={ p:[], k:[], i:[] };
+  const grid=(G, nu, nw, f)=>{ const b=G.p.length/3; for (let i=0;i<=nu;i++) for (let j=0;j<=nw;j++){ const [q,k]=f(i/nu,j/nw); G.p.push(...q); G.k.push(...k); }
+    for (let i=0;i<nu;i++) for (let j=0;j<nw;j++){ const a=b+i*(nw+1)+j; G.i.push(a,a+nw+1,a+nw+2, a,a+nw+2,a+1); } };
+  const basin=(y, ua, ub, nu, foam)=>{
+    const f=(s,t)=>{ let w=0, u=0; for (let k=0;k<4;k++){ const a=ua(w), b=ub(w); u=a+(b-a)*s; const l=west(u), r=east(u); w=l+(r-l)*t; } return [u,w]; };
+    grid(poolG, nu, 14, (s,t)=>{ const [u,w]=f(s,t); return [P(u,w,y), [0, foam(u,w), 0]]; });
+    for (let i=0;i<nu;i++) for (let j=0;j<7;j++){ const q=(a,b)=>{ const [u,w]=f(a/nu,b/7); return P(u,w,y-0.12); }; quad(T, [q(i,j),q(i+1,j),q(i+1,j+1),q(i,j+1)], [0,1,0], wet, 22, 0); }
+  };
+  const near=(d,r)=>1-smoothstep(0,r,Math.abs(d));
+  basin(Y0, ()=>u0+0.2, ()=>-0.4, 16, (u,w)=>Math.max(0.12, near(Math.hypot(u+2.9,w),3.2), near(u+0.4,0.8)));
+  basin(Y1, ()=>-0.4, w=>lip1(w)+0.24, 18, (u,w)=>Math.max(0.1, Math.abs(w)>3.5 ? near(u+0.2,3) : 0));
+  basin(Y2, w=>lip1(w)+0.1, w=>lip2(w)+0.24, 8, (u,w)=>Math.max(0.12, near(u-lip1(w)-0.5,1.9)));
+  basin(Y3, w=>lip2(w)+0.1, ()=>u1-0.05, 22, (u,w)=>Math.max(0.04, near(u-lip2(w)-0.5,2.6)));
+  // the two sills, the wall of stones under each, and the sheet of water falling over it
+  for (const [lip, ya, yb] of [[lip1,Y1,Y2],[lip2,Y2,Y3]]){
+    const wl=west(lip(-7)), wr=east(lip(5.5)), m=22, L=Array.from({length:m+1},(_,i)=>{ const w=wl+(wr-wl)*i/m; return [lip(w),w]; });
+    for (let i=0;i<m;i++){ const [a,wa]=L[i], [b,wb]=L[i+1], down=dir(1,0,0);
+      quad(T, [P(a-0.4,wa,ya-0.02),P(a+0.2,wa,ya-0.02),P(b+0.2,wb,ya-0.02),P(b-0.4,wb,ya-0.02)], [0,1,0], granite, 22, 0);
+      quad(T, [P(a+0.2,wa,ya-0.02),P(a+0.2,wa,ya-0.24),P(b+0.2,wb,ya-0.24),P(b+0.2,wb,ya-0.02)], down, granite, 22, 0);
+      quad(T, [P(a-0.05,wa,ya-0.24),P(a-0.05,wa,yb-0.2),P(b-0.05,wb,yb-0.2),P(b-0.05,wb,ya-0.24)], down, dark, 22, 0); }
+    grid(fallG, 5, 40, (s,t)=>{ const w=wl+(wr-wl)*t; return [P(lip(w)+0.21+0.3*Math.sqrt(s), w, ya+0.01-(ya-yb)*s*s*0.4-(ya-yb)*s*0.6), [1, s, w]]; });
+  }
+  // either side of the bowl the basin behind it spills down over rocks
+  for (const [wa,wb] of [[west(-0.4),-3.6],[3.4,east(-0.4)]]){
+    quad(T, [P(-0.4,wa,Y0-0.06),P(-0.4,wa,Y1-0.3),P(-0.4,wb,Y1-0.3),P(-0.4,wb,Y0-0.06)], dir(1,0,0), dark, 22, 0);
+    grid(fallG, 6, 10, (s,t)=>{ const w=wa+0.35+(wb-wa-0.4)*t; return [P(-0.4+1.25*s+0.12*Math.sin(w*5), w, Y0+0.02-(Y0-Y1)*Math.pow(s,1.3)), [1, s*1.2, w]]; });
+  }
+
+  // the granite bowl the statue stands in: a wall of dressed stone, a moulding, and the heavy rounded rim
+  const bowl=round([[-2.5,4.2],[0,4.35],[2,4.3],[3.6,4.0],[4.4,3.45],[4.7,3.0],[5.3,2.9],[6.0,2.2],[6.5,1.1],[6.7,-0.1],[6.6,-1.4],[6.1,-2.5],[5.5,-3.15],[4.9,-3.3],[4.6,-3.8],[3.6,-4.4],[2,-4.65],[0,-4.65],[-1.8,-4.4],[-3.4,-3.4],[-4.5,-1.8],[-4.9,0],[-4.5,1.8],[-3.6,3.4]], 1);
+  const stone=[150,140,128], stoneL=[170,160,146];
+  sweep(bowl, true, [[-0.02,Y1-0.3],[-0.02,4.5,stone,13],[0.1,4.54,stoneL,22],[0.1,4.86,stoneL,13],[0.0,4.9,stoneL,22],[0.05,5.02,stone,22],[0.22,5.12,stoneL,22],[0.3,5.3,stoneL,22],[0.28,5.5,stoneL,22],[0.16,5.66,stoneL,22],[-0.02,5.72,stoneL,22],[-0.22,5.69,stoneL,22],[-0.32,5.4,stone,22]]);
+  { const c=[0.9,-0.1], b=poolG.p.length/3, rings=6; // the water in the bowl, ring by ring out from the middle
+    for (let k=0;k<=rings;k++) for (const [u,w] of bowl){ const s=k/rings*0.97; poolG.p.push(...P(c[0]+(u-c[0])*s, c[1]+(w-c[1])*s, YB)); poolG.k.push(0, 0.3, 0); }
+    const m=bowl.length; for (let k=0;k<rings;k++) for (let i=0;i<m;i++){ const j=(i+1)%m, A=b+k*m; poolG.i.push(A+i,A+m+i,A+m+j, A+i,A+m+j,A+j); }
+    for (let i=0;i<m;i++){ const p=bowl[i], q=bowl[(i+1)%m]; quad(T, [P(c[0],c[1],YB-0.1),P(p[0],p[1],YB-0.1),P(q[0],q[1],YB-0.1),P(q[0],q[1],YB-0.1)], [0,1,0], wet, 22, 0); } }
+
+  // rocks: the mound under the statue, then boulders from a lumpy ball
+  const S0=5.95, mound=(a,s)=>{ const r=s*(1+0.07*Math.sin(a*5+1)+0.05*Math.sin(a*11)), j=hash(Math.round(a*9.5)*3.1+Math.round(s*8)*7.7);
+    const u=0.9+Math.cos(a)*4.25*r, w=Math.sin(a)*3.25*r; return P(u, w, s>0.95 ? YB-0.15 : s<0.8 ? S0+0.05*(j-0.4)*(s>0.1 ? 1.8 : 0) : S0-0.16+0.22*(j-0.5)); };
+  for (let k=0;k<8;k++) for (let i=0;i<36;i++){ const a=i/36*Math.PI*2, b=(i+1)/36*Math.PI*2; quad(T, [mound(a,k/8),mound(a,(k+1)/8),mound(b,(k+1)/8),mound(b,k/8)], [0,1,0], shade([112,104,96], 0.8+0.4*hash(i*1.7+k*9.1)), 22, 0); }
+  const ico=new THREE.IcosahedronGeometry(1, 1).attributes.position, key=new Map(), bv=[], bi=[];
+  for (let i=0;i<ico.count;i++){ const p=[ico.getX(i),ico.getY(i),ico.getZ(i)], s=p.map(v=>v.toFixed(3)).join(); if (!key.has(s)){ key.set(s, bv.length); bv.push(p); } bi.push(key.get(s)); }
+  const tones=[[138,128,118],[112,106,102],[150,108,88],[92,90,90],[160,148,132],[128,98,86],[120,116,110]]; let nb=0;
+  const boulder=(u, w, y, ru, ry, rw)=>{
+    const id=++nb, c=shade(tones[Math.floor(hash(id*5.3)*tones.length)], 0.8+hash(id*2.9)*0.35), a=hash(id*7.1)*6.28, ca=Math.cos(a), sa=Math.sin(a), base=T.n, [ox,oz]=at(u,w);
+    for (const [x,yy,z] of bv){ const k=0.84+0.32*hash(id*13.7+x*3.3+yy*7.9+z*5.1), X=x*ru*k, Yy=yy*ry*k, Z=z*rw*k, n=[x/ru,yy/ry,z/rw], l=Math.hypot(...n);
+      T.vert(ox+X*ca-Z*sa, y+Yy, oz+X*sa+Z*ca, (n[0]*ca-n[2]*sa)/l, n[1]/l, (n[0]*sa+n[2]*ca)/l, c, 0, 6+3*yy, 3, 1, 22, 0, 0); }
+    for (let i=0;i<bi.length;i+=3) T.tri(base+bi[i], base+bi[i+1], base+bi[i+2]);
+  };
+  const R=(i,a,b)=>a+(b-a)*hash(i*3.77+a*11);
+  for (let i=0;i<46;i++){ const a=i/46*Math.PI*2, s=0.9+R(i,0,0.12), r=R(i+60,0.16,0.4); boulder(0.9+Math.cos(a)*4.25*s, Math.sin(a)*3.25*s, YB+0.06, r*1.3, r*0.85, r); }        // round the mound
+  bowl.forEach(([u,w],i)=>{ if (u<0.2) return; const nu=u-0.9, nw=w+0.1, l=Math.hypot(nu,nw); for (let k=0;k<2;k++){ const r=R(i*2+k+200,0.22,0.5), d=0.35+k*0.35+r*0.4; boulder(u+nu/l*d, w+nw/l*d+R(i+k+9,-0.2,0.2), Y1+0.12-0.1*k, r*1.1, r, r); } });   // at the bowl's foot
+  for (const [lip,y,c,far] of [[lip1,Y2,18,0.75],[lip2,Y3,20,0.85]]) for (let i=0;i<c;i++){ const w=-6.7+(i+0.5)/c*11.2+R(i+c,-0.2,0.2), r=R(i+c*3,0.16,0.42); boulder(lip(w)+far+R(i+c*5,-0.1,0.7), w, y+0.02, r*1.2, r*0.8, r); }   // under the sills
+  for (let i=0;i<16;i++){ const w=-7.2+(i+0.5)/16*11.2, r=R(i+500,0.28,0.5); boulder(18.7-0.5*((w+1.5)/6)**2+R(i+520,-0.15,0.15), w, Y3+0.02, r, 0.16, r*0.8); }                                                                      // the stepping stones
+  for (const sd of [-1,1]) for (let i=0;i<15;i++){ const r=R(i+40*sd+600,0.28,0.62), k=i%5/4; boulder(-0.5+R(i+sd+640,-0.5,1.9), sd*(4.5+k*2.2)+(sd<0 ? -0.2 : 0), Y1+(i%3)*0.75+R(i+680,-0.1,0.25), r, r*0.85, r*1.1); }              // either side, where the water spills
+  for (const sd of [-1,1]) for (let i=0;i<9;i++){ const r=R(i+30*sd+700,0.3,0.55); boulder(-5.3-i*0.55, sd*(2.7-i*0.16)+(sd<0 ? 0.4 : 0.2)+R(i+sd+720,-0.2,0.2), Y0+0.02, r*1.2, r*0.8, r); }                                       // the furrow behind the plough
+  for (let i=0;i<26;i++){ const u=R(i+800,-13,-5), w=R(i+830,-5.4,5.6), r=R(i+860,0.15,0.36); if (Math.abs(w)>1.2 && w<east(u)-0.7 && w>west(u)+0.7) boulder(u, w, Y0-0.06, r*1.2, r*0.7, r); }
+
+  // a bronze serpent on the parapet either side, spouting toward the bowl
+  const bz=[74,92,82], tube=(pts, rad, c)=>{ const m=pts.length, K=8, base=T.n;
+    pts.forEach((p,i)=>{ const a=pts[Math.max(i-1,0)], b=pts[Math.min(i+1,m-1)], t=new V3(b[0]-a[0],b[1]-a[1],b[2]-a[2]).normalize(), s=new V3(0,1,0).cross(t); if (s.lengthSq()<1e-4) s.set(1,0,0); s.normalize(); const v=t.clone().cross(s);
+      for (let k=0;k<K;k++){ const q=k/K*Math.PI*2, n=s.clone().multiplyScalar(Math.cos(q)).addScaledVector(v,Math.sin(q)); T.vert(p[0]+n.x*rad[i], p[1]+n.y*rad[i], p[2]+n.z*rad[i], n.x,n.y,n.z, c, 0,9,3,0.8, 21,0,0); } });
+    for (let i=0;i+1<m;i++) for (let k=0;k<K;k++){ const a=base+i*K+k, b=base+i*K+(k+1)%K; T.tri(a,b,b+K); T.tri(a,b+K,a+K); } };
+  const mouths=[];
+  for (const sd of [-1,1]){ const u0=8.1, edge=sd<0 ? west : east, pts=[], rad=[];
+    for (let i=0;i<=18;i++){ const t=i/18, u=u0+2.6-t*2.6; pts.push(P(u, edge(u)+0.24*Math.sin(t*9.4), rimTop(u)+0.1+0.05*t)); rad.push(0.04+0.11*Math.min(t*1.8,1)); }   // winding up the coping
+    const y=rimTop(u0), w=edge(u0);                                                                                    // then the neck, and the head bent forward over the water
+    for (const [du,dw,dy,q] of [[-0.3,0.1,0.28,0.16],[-0.42,0.12,0.6,0.15],[-0.36,0.06,0.92,0.13],[-0.3,-0.08,1.14,0.12],[-0.36,-0.26,1.22,0.155],[-0.46,-0.42,1.2,0.15],[-0.58,-0.58,1.18,0.09],[-0.62,-0.64,1.18,0.03]]){ pts.push(P(u0+du, w+sd*dw, y+dy)); rad.push(q); }
+    tube(pts, rad, bz); mouths.push([pts[pts.length-1], sd]); }
+
+  // the bronze
+  if (bronze){ const { nv, pos, nor, ao, pat, idx }=bronze, base=T.n, c=[0,0,0], a0=[70,72,60], a1=[136,178,158];
+    for (let i=0;i<nv;i++){ const j=i*3, u=pos[j]/1000-0.95, y=S0+pos[j+1]/1000, w=-pos[j+2]/1000, [x,z]=at(u,w), n=dir(nor[j]/127, -nor[j+2]/127, nor[j+1]/127), o=ao[i]/255, m=pat[i]/255;
+      for (let k=0;k<3;k++) c[k]=(a0[k]+(a1[k]-a0[k])*m)*(0.3+0.7*o);
+      T.vert(x,y,z, n[0],n[1],n[2], c, 0,9,3,o, 21,0,0); }
+    for (let i=0;i<idx.length;i+=3) T.tri(base+idx[i], base+idx[i+1], base+idx[i+2]);
+  }
+
+  // what the glider bumps into
+  const [cx,cz]=at(4,0);
+  for (let z=cz-34;z<cz+34;z+=HCELL) for (let x=cx-34;x<cx+34;x+=HCELL){
+    const ix=Math.floor((x-bounds[0])/HCELL), iz=Math.floor((z-bounds[1])/HCELL), [u,w]=uw(bounds[0]+(ix+0.5)*HCELL, bounds[1]+(iz+0.5)*HCELL); let y=0;
+    if (inside(u,w)){ const e=((u-0.9)/5.4)**2+((w+0.1)/4.5)**2; y = e<1 ? (u<0.4 && Math.abs(w)<1.6 ? S0+3.9 : u<3.9 && Math.abs(w)<2.7 && u>0 ? S0+2.4 : 5.8) : u<0 ? 6.0 : u<lip1(w) ? 3.9 : 2.5; }
+    else if (u>-22.6 && u<33 && w>on(outW,u) && w<on(outE,u)) y=top(u,w);
+    const i=iz*HW+ix, v=Math.round(y*10); if (v>H2[i] && y>GROUND) H2[i]=v;
+  }
+
+  // the water's own meshes
+  fountain=new THREE.Group(); scene.add(fountain);
+  for (const [G,mat] of [[poolG,poolMat],[fallG,fallMat]]){ const g=new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(G.p,3)); g.setAttribute('aK', new THREE.Float32BufferAttribute(G.k,3)); g.setIndex(G.i); fountain.add(new THREE.Mesh(g, mat)); }
+  // jets: from a point with a mean velocity and a spread, each drop falling back to `floor`
+  const sp=[], sv=[], st=[]; let nd=0;
+  const jet=(count, [u,w,y], [vu,vw,vy], spread, size, floor)=>{ for (let i=0;i<(LITE && count>1 ? count/2 : count);i++){ nd++; const q=k=>(hash(nd*k)+hash(nd*k*1.7+3)-1)*spread, v=[vu+q(3.1), vw+q(5.3), Math.max(vy*(0.82+0.25*hash(nd*9.7)),0.3)], d=dir(v[0],v[1],v[2]);
+    sp.push(...P(u+q(1.3)*0.06, w+q(2.3)*0.06, y)); sv.push(d[0],d[1],d[2]); st.push((v[2]+Math.sqrt(v[2]*v[2]+2*9.81*Math.max(y-floor,0.02)))/9.81, hash(nd*1.9), size*(0.6+0.8*hash(nd*4.3))); } };
+  for (const sd of [-1,1]){
+    for (let k=0;k<3;k++) jet(620, [-1.0-0.15*k, sd*(0.95+0.1*k), S0+0.75], [-0.9-0.3*k, sd*(1.1+0.75*k), 5.0-0.35*k], 1.0, 0.042, YB);      // the plough's wheels throw up the sod
+    jet(520, [-3.0, sd*0.75, Y0], [0, 0, 4.4], 0.5, 0.045, Y0);                                                                           // two columns behind her
+    jet(220, [1.6, sd*5.4, Y1], [0, 0, 3.3], 0.3, 0.05, Y1);
+  }
+  for (const [u,w] of [[5.7,-0.1],[5.4,1.5],[5.3,-1.8],[3.6,3.1],[3.7,-3.4],[1.4,3.6],[1.4,-3.9]]) jet(200, [u,w,YB], [0,0,2.7], 0.28, 0.05, YB);   // bubbling up round the oxen
+  for (const [h,sd] of mouths){ const [u,w]=uw(h[0],h[2]), vy=6.3, t=1.35; jet(700, [u,w,h[1]], [(1.4-u)/t, (sd*3.9-w)/t, vy], 0.2, 0.045, Y1+1.2); }       // the serpents' arcs
+  for (const [lip,y,c] of [[lip1,Y2,600],[lip2,Y3,800]]) for (let i=0;i<c;i++){ const w=-7+hash(i*2.3+y)*11.6; jet(1, [lip(w)+0.5,w,y], [0.5,0,1.5], 0.6, 0.05, y); }                                                  // spray at the foot of each fall
+  { const g=new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(sp,3)); g.setAttribute('aV', new THREE.Float32BufferAttribute(sv,3)); g.setAttribute('aT', new THREE.Float32BufferAttribute(st,3));
+    const c=P(2,0,6); g.boundingSphere=new THREE.Sphere(new V3(...c), 24); const m=new THREE.Points(g, sprayMat); m.renderOrder=1; fountain.add(m); }
+}
+// what stands at (x,z) there: the basins and the statue, or the ramp round them; nothing elsewhere
+function gefionAt(x, z){
+  const [u,w]=GEF.uw(x,z); if (u<-23 || u>33) return null;
+  return GEF.inside(u,w) ? 'fountain' : w>GEF.on(GEF.outW,u) && w<GEF.on(GEF.outE,u) ? 'street' : null;
+}
+// the water is drawn only where it can be seen
+function updateFountain(){
+  if (!fountain) return;
+  fountain.visible=Math.hypot(camera.position.x-819, camera.position.z+1070) < 700; sprayMat.uniforms.uPx.value=ph;
 }
 // Skuespilhuset's stage tower, measured from the laser scan: a plain block 26.4 x 30.6 m to 32.1 m, in banded brown brick
 function buildSkueTower(){
@@ -2454,7 +2721,8 @@ function paintGround(waterRings){
     if (floors>=4 && year>0 && year<1940 && wall!==6){ const r=rings[0]; for (let j=0;j<r.length;j+=2){ const X=(r[j]-bounds[0])*sx, Y=(r[j+1]-bounds[1])*sz; if (j===0) fronts.moveTo(X,Y); else fronts.lineTo(X,Y); } fronts.closePath(); } }
   ctx.stroke(fronts); ctx.filter='none';
   ctx.globalCompositeOperation='source-over';
-  ctx.globalCompositeOperation='destination-out'; ctx.fillStyle='#000'; ctx.fill(path(waterRings), 'evenodd');
+  ctx.globalCompositeOperation='destination-out'; ctx.fillStyle='#000'; for (const w of waterRings) ctx.fill(path([w]), 'evenodd');   // one by one: where two outlines overlap, even-odd would put the ground back
+  ctx.fill(path([[GEF.pool]]));   // the Gefion Fountain's lower pool lies below the street
   ctx.globalCompositeOperation='source-over';
   const tex = new THREE.CanvasTexture(cv); tex.flipY=false; tex.anisotropy=Math.min(8, renderer.capabilities.getMaxAnisotropy());
   // contact shadow around building footprints
@@ -2629,10 +2897,10 @@ const miniMat = new THREE.ShaderMaterial({
       vL=dot(aCol, vec3(0.3,0.59,0.11)); gl_Position=projectionMatrix*viewMatrix*wp; }`,
   fragmentShader:`uniform vec3 uSun; uniform float uNight; varying vec3 vN, vW; varying float vL;
     void main(){ vec3 n=normalize(vN); if (!gl_FrontFacing) n=-n; vec3 v=normalize(cameraPosition-vW);
-      float alb=mix(0.06, 0.62, pow(vL, 0.85));
+      float alb=mix(0.06, 0.62, pow(max(vL, 0.0), 0.85));   // multisampling extrapolates a dark edge below 0, and pow of that is NaN
       float sun=max(dot(n,uSun),0.0)*(1.0-0.7*uNight), sky=0.5+0.5*n.y;
       vec3 col=alb*(vec3(1.0,0.9,0.8)*sun*0.95 + vec3(0.62,0.64,0.7)*(0.18+0.42*sky)*(1.0-0.4*uNight) + 0.1*uNight);
-      col+=vec3(1.0,0.72,0.45)*pow(1.0-abs(dot(n,v)),3.0)*0.18;
+      col+=vec3(1.0,0.72,0.45)*pow(max(1.0-abs(dot(n,v)),0.0),3.0)*0.18;
       gl_FragColor=vec4(col,1.0); }`
 });
 function buildMini(i, t){
@@ -3241,7 +3509,7 @@ function respawn(turn){
 }
 function crash(kind){
   P.pen+=3; P.shake=1; flash=0.55; thump();
-  toast(kind==='water' ? 'Hit the water' : kind==='street' ? 'Hit the street' : kind==='out' ? 'Left the map' : kind==='bridge' ? 'Hit a bridge' : 'Clipped a building', '+3.0 s');
+  toast(kind==='water' ? 'Hit the water' : kind==='street' ? 'Hit the street' : kind==='out' ? 'Left the map' : kind==='bridge' ? 'Hit a bridge' : kind==='fountain' ? 'Hit the fountain' : 'Clipped a building', '+3.0 s');
   respawn(kind==='out');
 }
 // Within the difficulty's reveal distance the miniature shows (with a soft chime); flying through it finds the landmark.
@@ -3336,7 +3604,7 @@ function updatePlay(dt){
   else if (P.grace<=0){
     const out=P.pos.x<bounds[0]+20 || P.pos.x>bounds[2]-20 || P.pos.z<bounds[1]+20 || P.pos.z>bounds[3]-20;
     if (out) crash('out');
-    else if (P.pos.y<surf+0.5) crash(surf<0.5 ? 'water' : surf<=GROUND+0.05 ? 'street' : 'building');
+    else if (P.pos.y<surf+0.5) crash(surf<0.5 ? 'water' : surf<=GROUND+0.05 ? 'street' : gefionAt(P.pos.x,P.pos.z) || 'building');
     else { const di=deckIdx(P.pos.x,P.pos.z); if (di>=0 && P.pos.y>DB[di]/10-0.3 && P.pos.y<DT[di]/10+0.4) crash('bridge'); }
   }
   if (!P.done){
@@ -3493,7 +3761,7 @@ function frame(dt, draw){
   if (hintTimer>0){ hintTimer-=dt; if (hintTimer<=0) $('hint').classList.add('off'); }
   flash=Math.max(0,flash-dt*2.2);
   compMat.uniforms.uFade.value=fade; compMat.uniforms.uFlash.value=flash;
-  updateMini(dt); updateTrails(); updateBars(dt); updateSun(dt); updateAudio(); updateHud(); updatePhotos(dt); updateMovers(); updateNight(dt);
+  updateMini(dt); updateTrails(); updateBars(dt); updateSun(dt); updateAudio(); updateHud(); updatePhotos(dt); updateMovers(); updateFountain(); updateNight(dt);
   if (draw) render();
 }
 
