@@ -95,6 +95,10 @@ Without the height model, `build.mjs` still runs and every roof stays generated.
 
 The course control points live in `tools/course-points.mjs`. They are mirrored in the `COURSE` constant in `index.html`.
 
+## Checking changes
+
+`tools/shots.py` takes pictures of the game from fixed viewpoints in a headless Chrome and measures frame times; `tools/sculpt_preview.py` shows a sculpture on its own. Both need Google Chrome, numpy, opencv-python and websocket-client, and describe their options with `--help`. `PLAN.md` lists what is being worked on.
+
 ## Attribution
 
 - Contains data from Klimadatastyrelsen: GeoDanmark ortofoto forår 2025, skråfoto 2025, GeoDanmark vector data (kerbs and masts) and Danmarks Højdemodel (DHM/Overflade and DHM/Terræn).
