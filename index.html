@@ -637,6 +637,10 @@ const cityMat = new THREE.ShaderMaterial({
         alb *= 0.8 + 0.4*vnoise(vec2(vW.x+vW.z, vW.y*0.6)*1.3);
       } else {
         alb *= 0.8 + 0.25*step(0.06, fract(vW.y*2.2)) * step(0.04, fract((vW.x+vW.z)*0.9));
+        // the foot of quays and bridges: stone darkened where the water splashes it, and a ragged band of weed at the waterline
+        float wl = vW.y + (vnoise(vec2((vW.x + vW.z)*1.1, (vW.x - vW.z)*1.1)) - 0.5)*0.3;
+        alb *= mix(0.42, 1.0, smoothstep(0.35, 0.95, wl));
+        alb = mix(alb, vec3(0.022,0.032,0.014), 0.8*(1.0 - smoothstep(0.1, 0.42, wl)));
       }
       // the raised ground is nearly flat and casts shadows itself: lift the lookup clear of it, or the low sun stripes it
       float sh = shadowAt(kind > 19.5 && kind < 20.5 ? vW + vec3(0.0, 0.14, 0.0) : vW, n);
@@ -712,13 +716,29 @@ const groundMat = new THREE.ShaderMaterial({
     }`
 });
 
+// The water around each point of the map (buildShore): red is the distance to the nearest quay (up to 64 m), green how
+// open the water is, from 0 in a narrow canal to 1 in the middle of the harbour. Past the map's north and south edges the
+// harbour runs on, widening between ragged coasts; uSea holds its middle (x) on each of those edges.
+const SHORE = { uShore:{value:null}, uB:{value:new THREE.Vector4(0,0,1,1)}, uSea:{value:new THREE.Vector2()} };
+const SHORE_GLSL = `uniform sampler2D uShore; uniform vec4 uB; uniform vec2 uSea;
+    vec4 shoreAt(vec2 p){ return texture2D(uShore, (p - uB.xy)/(uB.zw - uB.xy)); }
+    bool seaAt(vec2 p){
+      float d = max(uB.y - p.y, p.y - uB.w); if (d < -1.5) return false;
+      d = max(d, 0.0);   // from just inside the edge, where offMap starts
+      float c = p.y < uB.y ? uSea.x : uSea.y, rag = (vnoise(p*0.0021)*0.65 + vnoise(p*0.009)*0.35 - 0.5)*min(d*0.9, 700.0);
+      return shoreAt(vec2(c + (p.x + rag - c)/(1.0 + d*0.0009), p.y)).g > 0.5;
+    }
+    bool offMap(vec2 p){ return p.x<uB.x+1.0 || p.x>uB.z-1.0 || p.y<uB.y+1.0 || p.y>uB.w-1.0; }
+`;
 const outerMat = new THREE.ShaderMaterial({
-  uniforms: Object.assign({ uB:{value:new THREE.Vector4()} }, U),
-  vertexShader: VS_WORLD,
-  fragmentShader: COMMON + `uniform vec4 uB; varying vec3 vW;
+  uniforms: Object.assign({}, SHORE, U),
+  vertexShader: VS_WORLD, extensions:{ derivatives:true },
+  fragmentShader: COMMON + SHORE_GLSL + `varying vec3 vW;
     void main(){
       if (vW.x>uB.x+1.0 && vW.x<uB.z-1.0 && vW.z>uB.y+1.0 && vW.z<uB.w-1.0) discard;
+      if (seaAt(vW.xz)) discard;   // the sea goes on past the map's edge (waterMat)
       float blocks = step(0.35, vnoise(vW.xz*0.035)) * (0.6+0.4*vnoise(vW.xz*0.11));
+      blocks = mix(blocks, 0.55, smoothstep(8.0, 30.0, length(fwidth(vW.xz))));    // blocks smaller than a pixel would shimmer in stripes
       vec3 alb = mix(vec3(0.16,0.15,0.14), vec3(0.30,0.20,0.16), blocks);
       alb = mix(alb, vec3(0.10,0.14,0.07), smoothstep(0.62,0.8,vnoise(vW.xz*0.006+3.0)));
       vec3 col = alb*(uSunCol*uSunDir.y*0.7 + nightAmb(vec3(0.2,0.24,0.38)*0.8));
@@ -794,34 +814,113 @@ const skyMat = new THREE.ShaderMaterial({
     }`
 });
 
+// Wind waves, baked once into a repeating texture: a sum of sines with whole periods across it. Red and green hold the
+// slope along x and z (scaled to -1..1), blue its square. Mip levels average all three, so where waves get smaller than
+// a pixel, blue minus the slope's own square says how rough the water still is.
+const waveTex = (() => {
+  const N=LITE ? 256 : 512, M=N-1, gx=new Float32Array(N*N), gz=new Float32Array(N*N), sin=new Float32Array(N), K=LITE ? 48 : 90;
+  for (let i=0;i<N;i++) sin[i]=Math.sin(i/N*Math.PI*2);
+  for (let w=0;w<K;w++){
+    const k=3*Math.pow(N/24, (w+hash(w*1.7))/K), a=(hash(w*3.3+5)+hash(w*7.1+9)-1)*2.1, kx=Math.round(k*Math.cos(a)), kz=Math.round(k*Math.sin(a)), L=Math.hypot(kx,kz);
+    if (!L) continue;
+    const ph=Math.floor(hash(w*9.7+2)*N), ax=kx/L*Math.pow(L,-0.12), az=kz/L*Math.pow(L,-0.12);
+    for (let z=0,i=0;z<N;z++) for (let x=0;x<N;x++,i++){ const v=sin[(kx*x+kz*z+ph)&M]; gx[i]+=ax*v; gz[i]+=az*v; }
+  }
+  let ms=0; for (let i=0;i<N*N;i++) ms+=gx[i]*gx[i]+gz[i]*gz[i];
+  const g=0.36/Math.sqrt(ms/(N*N)), d=new Uint8Array(N*N*4), q=v=>Math.max(0, Math.min(255, Math.round(v*255)));
+  for (let i=0;i<N*N;i++){ const x=clamp(gx[i]*g,-1,1), z=clamp(gz[i]*g,-1,1); d[i*4]=q(x*0.5+0.5); d[i*4+1]=q(z*0.5+0.5); d[i*4+2]=q((x*x+z*z)*0.5); d[i*4+3]=255; }
+  const t=new THREE.DataTexture(d, N, N); t.wrapS=t.wrapT=THREE.RepeatWrapping; t.magFilter=THREE.LinearFilter; t.minFilter=THREE.LinearMipmapLinearFilter;
+  t.generateMipmaps=true; t.anisotropy=Math.min(LITE ? 2 : 8, renderer.capabilities.getMaxAnisotropy()); t.needsUpdate=true; return t;
+})();
 const waterMat = new THREE.ShaderMaterial({
-  uniforms: Object.assign({ uRefl:{value:null}, uTexMat:{value:new THREE.Matrix4()} }, U),
+  uniforms: Object.assign({ uRefl:{value:null}, uReflD:{value:null}, uTexMat:{value:new THREE.Matrix4()}, uTexInv:{value:new THREE.Matrix4()}, uReflPx:{value:new THREE.Vector2(1,1)},
+    uWaves:{value:waveTex}, uWake:{value:[0,1,2].map(()=>new THREE.Vector4(0,0,0,0))} }, SHORE, U),
+  // pushed back by a few steps of the depth buffer, which far off can't tell the water from the streets 2 m above it
+  polygonOffset:true, polygonOffsetFactor:0, polygonOffsetUnits:24,
+  defines: { TAPS: LITE ? 3 : 5 }, extensions:{ derivatives:true, shaderTextureLOD:true },
   vertexShader: VS_WORLD,
-  fragmentShader: COMMON + `uniform sampler2D uRefl; uniform mat4 uTexMat; varying vec3 vW;
-    vec2 wv(vec2 p, vec2 d, float k, float a, float s){ return d*(a*k*cos(dot(d,p)*k + uTime*s)); }
+  fragmentShader: COMMON + SHORE_GLSL + `uniform sampler2D uRefl; uniform sampler2D uReflD; uniform mat4 uTexMat; uniform mat4 uTexInv; uniform vec2 uReflPx; uniform sampler2D uWaves; uniform vec4 uWake[3]; varying vec3 vW;
+    // one layer of the wave texture, m metres across, turned by c = (cos, sin) and drifting; adds slope and lost roughness
+    void layer(inout vec2 g, inout float va, vec2 p, float m, vec2 c, vec2 drift, float amp){
+      vec3 t = texture2D(uWaves, vec2(c.x*p.x + c.y*p.y, -c.y*p.x + c.x*p.y)/m + drift*uTime).rgb;
+      vec2 s = t.rg*2.0 - 1.0;
+      va += max(t.b*2.0 - dot(s,s), 0.0)*amp*amp*0.5;
+      g += vec2(c.x*s.x - c.y*s.y, c.y*s.x + c.x*s.y)*amp;
+    }
+    vec2 toRefl(vec3 R, float t){ vec4 c = uTexMat*vec4(vW + R*t, 1.0); return c.xy/c.w; }
     void main(){
+      vec2 p = vW.xz; vec4 shore = shoreAt(p);
+      if (offMap(p)){
+        if (!seaAt(p)){ gl_FragColor = vec4(applyFog(vec3(0.05,0.048,0.042)*(1.0 - 0.8*uNight), vW), 1.0); return; }   // the bank, seen under the edge of the land
+        shore = vec4(1.0);
+      }
       vec3 V = cameraPosition - vW; float dist = length(V); V /= dist;
-      vec2 p = vW.xz;
-      vec2 g = wv(p, normalize(vec2(1.0,0.3)), 0.35, 0.10, 1.3)
-             + wv(p, normalize(vec2(-0.4,1.0)), 0.7, 0.05, 1.9)
-             + wv(p, normalize(vec2(0.7,-0.8)), 1.4, 0.022, 2.6)
-             + wv(p, normalize(vec2(-0.9,-0.2)), 2.6, 0.01, 3.4);
-      vec2 q = p*1.6 + vec2(uTime*0.5, uTime*0.25);
-      g += vec2(vnoise(q+vec2(0.3,0.0))-vnoise(q-vec2(0.3,0.0)), vnoise(q+vec2(0.0,0.3))-vnoise(q-vec2(0.0,0.3)))*0.05;
-      g /= 1.0 + dist*0.004;
+      vec3 up = vec3(0.0,1.0,0.0);
+      float open = smoothstep(0.1, 0.8, shore.g), lee = smoothstep(0.0, 0.12, shore.r);
+      // gusts ruffle the surface in drifting patches; canals lie sheltered between their quays
+      vec2 gp = p + vec2(uTime*1.6, uTime*0.7);
+      float gust = vnoise(gp*vec2(0.011,0.017))*0.6 + vnoise(gp*0.041 + 7.0)*0.4;
+      float ruffle = mix(0.2, 1.0, open)*mix(0.45, 1.35, smoothstep(0.25, 0.75, gust))*mix(0.7, 1.0, lee);
+      vec2 g = vec2(0.0); float va = 0.00012;
+      layer(g, va, p, 97.0, vec2(0.956,0.292), vec2(0.0150,0.0030), 0.085*open);
+      layer(g, va, p, 41.0, vec2(0.731,-0.682), vec2(0.0210,-0.0060), 0.016 + 0.095*open);
+      layer(g, va, p, 17.0, vec2(0.990,0.139), vec2(0.0420,0.0110), 0.115*ruffle);
+      layer(g, va, p, 7.3, vec2(0.602,0.799), vec2(0.0720,-0.0240), 0.125*ruffle);
+      #if TAPS > 3
+      layer(g, va, p, 2.9, vec2(0.848,-0.530), vec2(0.1500,0.0500), 0.110*ruffle);
+      #endif
+      // the harbour buses' wakes: churned water behind the stern and a wave running out along each side of a V
+      float foam = 0.0;
+      for (int i=0;i<3;i++){
+        vec4 k = uWake[i]; vec2 d = p - k.xy; if (k.w < 1.0 || dot(d,d) > 26000.0) continue;
+        vec2 h = vec2(cos(k.z), sin(k.z)), sd = vec2(-h.y, h.x);
+        float a = 11.0 - dot(d,h), b = dot(d,sd), ab = abs(b); if (a < 0.0) continue;
+        float fade = 1.0 - smoothstep(k.w*0.6, k.w, a), arm = 0.6 + a*0.31, wd = 1.0 + a*0.055, x = (ab - arm)/wd;
+        float A = exp(-x*x)*exp(-a/75.0)*smoothstep(0.0, 4.0, a)*fade;
+        g += (sd*sign(b)*0.95 + h*0.3)*sin(x*3.2 + 0.6)*A*0.3;
+        float s = max(a - 21.0, 0.0), tw = 1.9 + s*0.045, tr = exp(-pow(ab/tw, 4.0))*step(21.0, a)*fade;
+        vec2 fp = vec2(dot(p,h)*0.55, dot(p,sd)); float n = vnoise(fp*1.9 + uTime*0.2)*0.4 + vnoise(fp*5.3 - uTime*0.35)*0.33 + vnoise(fp*13.0 + uTime*0.5)*0.27;   // streaky along the track
+        foam = max(foam, smoothstep(0.42, 0.95, n + 0.38*exp(-s/7.0) - s*0.0015)*tr*(0.25 + 0.75*exp(-s/18.0))*exp(-s/45.0));
+        foam = max(foam, smoothstep(0.5, 0.85, n + 0.05)*exp(-x*x*3.0)*exp(-a/11.0)*fade*0.6);
+        g *= 1.0 - 0.6*tr*exp(-s/90.0); va += 0.004*tr*exp(-s/60.0);   // the churned track lies smooth behind the boat
+      }
       vec3 n = normalize(vec3(-g.x, 1.0, -g.y));
-      float ndv = max(dot(n,V),0.0);
-      float fres = 0.03 + 0.97*pow(1.0-ndv, 5.0);
-      vec4 pc = uTexMat*vec4(vW,1.0);
-      vec3 refl = texture2D(uRefl, pc.xy/pc.w + g*0.25).rgb;
-      vec3 body = vec3(0.012,0.04,0.045)*(1.0 - 0.6*uNight);
-      vec3 col = mix(body, refl, clamp(fres*1.1 + 0.18, 0.0, 1.0));
-      vec3 R = reflect(-V, n);
-      float rs = max(dot(R,uSunDir),0.0);
-      float sh = shadowAt(vW, vec3(0.0,1.0,0.0));
-      // the sun's path on the water: a broad warm sheen toward it, and glints on the waves that catch it
-      float glint = smoothstep(0.6, 0.95, vnoise(p*3.4 + vec2(uTime*0.9, -uTime*0.6)))*pow(rs, 36.0);
-      col += uSunCol*(pow(rs,260.0)*3.0 + pow(rs,20.0)*0.04 + pow(rs,7.0)*0.05 + glint*1.4)*sh;
+      float ndv = max(dot(n,V), 0.02), sg = sqrt(va);
+      // Fresnel averaged over the waves too small to see: rough water never turns into a full mirror at the horizon
+      float fres = 0.02 + 0.98*pow(1.0 - ndv, 5.0*exp(-2.69*sg))/(1.0 + 22.7*pow(sg, 1.5));
+      // The reflected scene, where the reflected ray meets it: its depth gives the distance, so quays and hulls stay sharp
+      // at the waterline while towers further off break up. A few rays tipped toward and away from the eye, as the small
+      // waves tip them, draw the reflections out into streaks.
+      vec4 pc = uTexMat*vec4(vW,1.0); vec2 uv0 = pc.xy/pc.w;
+      float dz = texture2D(uReflD, uv0).r, t = 500.0;
+      if (dz < 0.999999){ vec4 q = uTexInv*vec4(uv0, dz, 1.0); t = clamp(length(q.xyz/q.w - vW), 0.3, 500.0); }
+      vec2 vd = normalize(V.xz + vec2(1e-4))*sqrt(va + 0.00035*ruffle*ruffle)*1.7;
+      vec3 Ra = reflect(-V, normalize(vec3(-g.x + vd.x, 1.0, -g.y + vd.y))), Rb = reflect(-V, normalize(vec3(-g.x - vd.x, 1.0, -g.y - vd.y)));
+      Ra.y = abs(Ra.y) + 0.004; Rb.y = abs(Rb.y) + 0.004;
+      vec2 ua = toRefl(Ra, t), ub = toRefl(Rb, t);
+      float lod = clamp(log2(max(length((ub - ua)*uReflPx)/float(TAPS-1), 1.0)), 0.0, 5.0);
+      vec3 refl = vec3(0.0); float wsum = 0.0;
+      for (int i=0;i<TAPS;i++){
+        float k = float(i)/float(TAPS-1), w = exp(-5.0*(k-0.5)*(k-0.5)); vec2 uv = mix(ua, ub, k), o = abs(uv - 0.5) - 0.5;
+        vec3 c = min(texture2DLodEXT(uRefl, clamp(uv, 0.002, 0.998), lod).rgb, vec3(2.2));
+        if (max(o.x, o.y) > 0.0) c = mix(c, skyCol(normalize(mix(Ra, Rb, k))), smoothstep(0.0, 0.12, max(o.x, o.y)));  // past the edge of the mirror image
+        refl += c*w; wsum += w;
+      }
+      refl /= wsum;
+      // the water itself: green-brown, lit by the sky and, where the quays don't shade it, the low sun
+      float sh = shadowAt(vW, up);
+      float murk = vnoise(p*0.021 + 3.0)*0.6 + vnoise(p*0.09)*0.4;
+      vec3 alb = mix(vec3(0.017,0.038,0.036), vec3(0.026,0.042,0.031), murk)*mix(1.2, 0.95, open);
+      vec3 lit = nightAmb(vec3(0.42,0.5,0.66)) + uSunCol*(0.10 + 0.22*clamp(dot(g, -uSunDir.xz)*3.0 + 0.3, 0.0, 1.0))*sh;
+      vec3 col = mix(alb*lit, refl, clamp(fres*1.05 + 0.06, 0.0, 1.0));
+      // the sun's path: the share of wave faces tipped just right to mirror it, from the visible slope and the hidden roughness
+      vec3 H = normalize(V + uSunDir); vec2 hs = -H.xz/max(H.y, 0.05) - g;
+      float s2 = 2.0*(va + 0.0009), D = exp(-dot(hs,hs)/s2)/(3.14159*s2);
+      float fh = 0.02 + 0.98*pow(1.0 - max(dot(H,V), 0.0), 5.0);
+      float tw = mix(0.55 + 0.9*smoothstep(0.35, 0.8, vnoise(p*5.0 + vec2(uTime*1.3, -uTime))), 1.0, smoothstep(30.0, 160.0, dist));
+      col += uSunCol*min(fh*D*tw/(4.0*max(ndv, 0.08)*H.y*H.y*H.y*H.y), 5.0)*(0.5 - 0.3*uNight)*sh;
+      vec3 white = vec3(0.72,0.77,0.78)*(nightAmb(vec3(0.5,0.56,0.7)) + uSunCol*0.22*sh);
+      col = mix(col, white, clamp(foam, 0.0, 1.0)*0.8);
       gl_FragColor = vec4(applyFog(col, vW), 1.0);
     }`
 });
@@ -1322,6 +1421,21 @@ function surfaceAt(x,z){
   if (ix<0||iz<0||ix>=HW||iz>=HH) return GROUND;
   return H2[iz*HW+ix]/10;
 }
+// Distance to the quay and openness of the water (SHORE above), on a 4 m grid from the freshly filled collision raster.
+function buildShore(){
+  const w=HW>>1, h=HH>>1, n=w*h, d=new Float32Array(n), wet=new Float32Array(n), tmp=new Float32Array(n);
+  for (let z=0,i=0;z<h;z++) for (let x=0;x<w;x++,i++){ wet[i]=H2[z*2*HW+x*2]===0 ? 1 : 0; d[i]=wet[i] ? 1e3 : 0; }
+  const D=Math.SQRT2;   // two sweeps of a chamfer distance
+  for (let z=0,i=0;z<h;z++) for (let x=0;x<w;x++,i++){ let v=d[i]; if (x) v=Math.min(v,d[i-1]+1); if (z){ v=Math.min(v,d[i-w]+1); if (x) v=Math.min(v,d[i-w-1]+D); if (x<w-1) v=Math.min(v,d[i-w+1]+D); } d[i]=v; }
+  for (let z=h-1,i=n-1;z>=0;z--) for (let x=w-1;x>=0;x--,i--){ let v=d[i]; if (x<w-1) v=Math.min(v,d[i+1]+1); if (z<h-1){ v=Math.min(v,d[i+w]+1); if (x<w-1) v=Math.min(v,d[i+w+1]+D); if (x) v=Math.min(v,d[i+w-1]+D); } d[i]=v; }
+  const blur=(a, o, len, rows, step, next)=>{ const R=14; for (let r=0;r<rows;r++){ const b=r*next; let s=0; for (let k=-R;k<=R;k++) s+=a[b+clamp(k,0,len-1)*step]; for (let k=0;k<len;k++){ o[b+k*step]=s/(2*R+1); s+=a[b+Math.min(k+R+1,len-1)*step]-a[b+Math.max(k-R,0)*step]; } } };
+  for (let k=0;k<2;k++){ blur(wet, tmp, w, h, 1, w); blur(tmp, wet, h, w, w, 1); }
+  const px=new Uint8Array(n*4); for (let i=0;i<n;i++){ px[i*4]=Math.min(255, d[i]*4/64*255); px[i*4+1]=wet[i]*255; px[i*4+3]=255; }
+  const t=new THREE.DataTexture(px, w, h); t.minFilter=t.magFilter=THREE.LinearFilter; t.needsUpdate=true; SHORE.uShore.value=t;
+  // the middle of the widest open water along the north and the south edge
+  const mid=row=>{ let best=0, at=w/2; for (let x=0,a=0;x<=w;x++) if (x===w || wet[row*w+x]<=0.5){ if (x-a>best){ best=x-a; at=(x+a)/2; } a=x+1; } return bounds[0]+at*HCELL*2; };
+  SHORE.uSea.value.set(mid(0), mid(h-1));
+}
 function isWater(x,z){ return surfaceAt(x,z) < 0.5; }
 function deckIdx(x,z){
   const ix=Math.floor((x-bounds[0])/HCELL), iz=Math.floor((z-bounds[1])/HCELL);
@@ -1370,6 +1484,7 @@ async function generate(){
   H2 = new Uint16Array(HW*HH).fill(GROUND*10);
   const waterRings = decodeList(city.water), spans = decodeSpans(city.spans); SPANS = spans;
   for (const w of waterRings) rasterFill(w, i=>{ H2[i]=0; });
+  buildShore();
   DB = new Uint16Array(HW*HH); DT = new Uint16Array(HW*HH);
   for (const b of spans) rasterFill([b.r], i=>{
     const x=bounds[0]+(i%HW+0.5)*HCELL, z=bounds[1]+(Math.floor(i/HW)+0.5)*HCELL, top=deckTop(b, (x-b.cx)*b.ux+(z-b.cz)*b.uz);
@@ -1867,13 +1982,14 @@ function buildMovers(){
 const _mv=[0,0,0], _mm=new THREE.Matrix4(), _mq=new THREE.Quaternion(), _me=new THREE.Euler(), _ms=new V3(1,1,1), _mp=new V3();
 function updateMovers(){
   if (!movers) return;
-  for (const f of movers.ferries){
+  movers.ferries.forEach((f,i) => {
     const L=f.path.len, u=((T*f.speed + f.s0*2*L) % (2*L)), s=u<L ? u : 2*L-u, back=u>=L;
     alongPath(f.path, s, _mv);
     // slow and turn round at the ends of the route
     const yaw=_mv[2] + (back ? Math.PI : 0);
     f.m.position.set(_mv[0], Math.sin(T*0.9+f.s0*9)*0.06, _mv[1]); f.m.rotation.set(0, -yaw, Math.sin(T*0.7+f.s0)*0.01);
-  }
+    waterMat.uniforms.uWake.value[i].set(_mv[0], _mv[1], yaw, Math.min(150, back ? 2*L-s-L : s));   // as long as the way since it last turned
+  });
   for (const r of movers.riders){
     const b=r.b, L=b.pb-b.pa+10, u=(T*r.speed/L + r.s0) % 1, s=r.dir>0 ? b.pa-5+u*L : b.pb+5-u*L;
     const x=b.cx+b.ux*s-b.uz*r.lane, z=b.cz+b.uz*s+b.ux*r.lane, y=(s>b.pa && s<b.pb ? deckTop(b, s) : s<=b.pa && b.west || GROUND)-GROUND;
@@ -2744,10 +2860,10 @@ function paintGround(waterRings){
     groundMesh.add(new THREE.Mesh(gg, mat));
   }
   const og = new THREE.PlaneGeometry(26000, 26000, 1, 1); og.rotateX(-Math.PI/2); og.translate(0, GROUND-0.04, 0);
-  outerMat.uniforms.uB.value.set(bounds[0],bounds[1],bounds[2],bounds[3]);
+  SHORE.uB.value.set(bounds[0],bounds[1],bounds[2],bounds[3]);
   const outer = new THREE.Mesh(og, outerMat); outer.frustumCulled=false; scene.add(outer);
-  const wg = new THREE.PlaneGeometry(W, D, 1, 1); wg.rotateX(-Math.PI/2); wg.translate((bounds[0]+bounds[2])/2, 0, (bounds[1]+bounds[3])/2);
-  water = new THREE.Mesh(wg, waterMat); water.frustumCulled=false; scene.add(water);
+  const wg = new THREE.PlaneGeometry(26000, 26000, 1, 1); wg.rotateX(-Math.PI/2);
+  water = new THREE.Mesh(wg, waterMat); water.frustumCulled=false; water.renderOrder=1; scene.add(water);   // after the city, so only the water in sight is shaded
 }
 
 function buildTrees(){
@@ -3042,10 +3158,13 @@ const blurMat = mkPass(`uniform sampler2D tSrc; uniform vec2 uDir; varying vec2 
 // courtyards and narrow streets, within about 3 m. Skipped on phones and low-memory devices.
 const AO_ON = !(PHOTO_MAX < 12);
 const aoMat = mkPass(`uniform sampler2D tDepth; uniform vec4 uProj; uniform vec2 uPx; uniform float uNear; uniform float uFar; varying vec2 vUv;
-  vec3 viewPos(vec2 uv){ float d=texture2D(tDepth, uv).r; float z=(uNear*uFar)/((uFar-uNear)*d - uFar); return vec3((uv*2.0-1.0)*uProj.xy*(-z), z); }
+  // the position is taken at the centre of the depth pixel that was read: half-resolution samples fall between two, and
+  // rounding to either one while keeping the in-between position tilts flat surfaces, row by row
+  vec3 viewPos(vec2 uv){ uv=(floor(uv/(uPx*0.5)+0.01)+0.5)*uPx*0.5; float d=texture2D(tDepth, uv).r; float z=(uNear*uFar)/((uFar-uNear)*d - uFar); return vec3((uv*2.0-1.0)*uProj.xy*(-z), z); }
   void main(){
     if (texture2D(tDepth, vUv).r >= 1.0){ gl_FragColor=vec4(1.0); return; }
     vec3 P=viewPos(vUv);
+    float far=1.0 - smoothstep(250.0, 500.0, -P.z); if (far <= 0.0){ gl_FragColor=vec4(1.0); return; }  // too far for 3 m to show, and for the depth buffer to tell
     // normal from whichever neighbour lies on the same surface
     vec3 pr=viewPos(vUv+vec2(uPx.x,0.0)), pl=viewPos(vUv-vec2(uPx.x,0.0)), pu=viewPos(vUv+vec2(0.0,uPx.y)), pd=viewPos(vUv-vec2(0.0,uPx.y));
     vec3 dx = abs(pr.z-P.z) < abs(P.z-pl.z) ? pr-P : P-pl, dy = abs(pu.z-P.z) < abs(P.z-pd.z) ? pu-P : P-pd;
@@ -3055,10 +3174,11 @@ const aoMat = mkPass(`uniform sampler2D tDepth; uniform vec4 uProj; uniform vec2
     float ang=fract(52.9829189*fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))))*6.2832, ao=0.0;
     for (int i=0;i<12;i++){
       float t=(float(i)+0.5)/12.0, a=ang+float(i)*2.39996;
-      vec3 S=viewPos(vUv+vec2(cos(a),sin(a))*rad*sqrt(t))-P; float l=length(S);
+      vec2 at=vUv+vec2(cos(a),sin(a))*rad*sqrt(t); if (at.x<0.0 || at.y<0.0 || at.x>1.0 || at.y>1.0) continue;  // nothing is known past the edge of the picture
+      vec3 S=viewPos(at)-P; float l=length(S);
       ao += max(dot(N,S)/max(l,1e-3) - 0.3, 0.0) * (1.0 - smoothstep(R*0.7, R*1.5, l));
     }
-    gl_FragColor=vec4(vec3(clamp(1.0 - ao/12.0*3.0, 0.0, 1.0)),1.0);
+    gl_FragColor=vec4(vec3(clamp(1.0 - ao/12.0*3.0*far, 0.0, 1.0)),1.0);
   }`, { tDepth:{value:null}, uProj:{value:new THREE.Vector4()}, uPx:{value:new THREE.Vector2()}, uNear:{value:camera.near}, uFar:{value:camera.far} });
 const whiteTex = new THREE.DataTexture(new Uint8Array([255,255,255,255]), 1, 1); whiteTex.needsUpdate = true;
 const compMat = mkPass(`uniform sampler2D tScene; uniform sampler2D tBloom; uniform sampler2D tAO; uniform vec2 uAOPx; uniform float uExpo; uniform float uTime; uniform float uFade; uniform float uBars;
@@ -3094,21 +3214,21 @@ const compMat = mkPass(`uniform sampler2D tScene; uniform sampler2D tBloom; unif
 function fsPass(mat, target){ fsMesh.material=mat; renderer.setRenderTarget(target); renderer.render(fsScene, fsCam); }
 const rtOpts = (depth) => ({ type:THREE.HalfFloatType, minFilter:THREE.LinearFilter, magFilter:THREE.LinearFilter, depthBuffer:depth });
 const rtScene = new THREE.WebGLRenderTarget(4,4, Object.assign(rtOpts(true), GL2 ? { samples:4 } : {}));
-const rtRefl = new THREE.WebGLRenderTarget(4,4, rtOpts(true));
+const rtRefl = new THREE.WebGLRenderTarget(4,4, Object.assign(rtOpts(true), GL2 ? { minFilter:THREE.LinearMipmapLinearFilter, generateMipmaps:true } : {}));
 const rtBright = new THREE.WebGLRenderTarget(4,4, rtOpts(false));
 const rtA = new THREE.WebGLRenderTarget(4,4, rtOpts(false));
 const rtB = new THREE.WebGLRenderTarget(4,4, rtOpts(false));
 const rtAO = new THREE.WebGLRenderTarget(4,4, rtOpts(false));
 // Ask for 24-bit depth: three.js defaults these render buffers to 16 bits, which lets the water bleed through the streets.
 [rtScene, rtRefl].forEach(rt => { rt.depthTexture = new THREE.DepthTexture(4,4); rt.depthTexture.type = THREE.UnsignedIntType; });
-waterMat.uniforms.uRefl.value = rtRefl.texture;
+waterMat.uniforms.uRefl.value = rtRefl.texture; waterMat.uniforms.uReflD.value = rtRefl.depthTexture;
 
 let W=1, Hh=1, pw=1, ph=1;
 function resize(){
   W=innerWidth; Hh=innerHeight;
   renderer.setSize(W, Hh, false);
   pw=Math.max(4,Math.floor(W*DPR)); ph=Math.max(4,Math.floor(Hh*DPR));
-  rtScene.setSize(pw,ph); rtRefl.setSize(pw>>1,ph>>1); rtBright.setSize(pw>>1,ph>>1); rtA.setSize(pw>>2,ph>>2); rtB.setSize(pw>>2,ph>>2);
+  rtScene.setSize(pw,ph); rtRefl.setSize(pw>>1,ph>>1); waterMat.uniforms.uReflPx.value.set(pw>>1,ph>>1); rtBright.setSize(pw>>1,ph>>1); rtA.setSize(pw>>2,ph>>2); rtB.setSize(pw>>2,ph>>2);
   rtAO.setSize(pw>>1,ph>>1); aoMat.uniforms.uPx.value.set(2/pw, 2/ph); compMat.uniforms.uAOPx.value.set(2/pw, 2/ph);
   camera.aspect=W/Hh; camera.updateProjectionMatrix();
   compMat.uniforms.uAspect.value=W/Hh;
@@ -3116,7 +3236,7 @@ function resize(){
 addEventListener('resize', resize);
 
 const texBias = new THREE.Matrix4().set(0.5,0,0,0.5, 0,0.5,0,0.5, 0,0,0.5,0.5, 0,0,0,1);
-const _rf=new V3(), _ru=new V3(), _rt=new V3(), _sc=new V3();
+const _rp=new THREE.Plane(), _rf=new V3(), _ru=new V3(), _rt=new V3(), _sc=new V3();
 function updateReflCam(){
   const cp=camera.position;
   reflCam.position.set(cp.x, -cp.y, cp.z);
@@ -3126,7 +3246,13 @@ function updateReflCam(){
   reflCam.up.copy(_ru); reflCam.lookAt(_rt);
   reflCam.projectionMatrix.copy(camera.projectionMatrix); reflCam.projectionMatrixInverse.copy(camera.projectionMatrixInverse);
   reflCam.updateMatrixWorld(); reflCam.matrixWorldInverse.copy(reflCam.matrixWorld).invert();
+  // Lay the near plane on the water (Lengyel's oblique frustum), so that what is under the surface stays out of the mirror.
+  const e=reflCam.projectionMatrix.elements, c=_rp.set(_ru.set(0,1,0), 0.03).applyMatrix4(reflCam.matrixWorldInverse);
+  const qx=(Math.sign(c.normal.x)+e[8])/e[0], qy=(Math.sign(c.normal.y)+e[9])/e[5], qw=(1+e[10])/e[14], k=2/(c.normal.x*qx + c.normal.y*qy - c.normal.z + c.constant*qw);
+  e[2]=c.normal.x*k; e[6]=c.normal.y*k; e[10]=c.normal.z*k+1; e[14]=c.constant*k;
+  reflCam.projectionMatrixInverse.copy(reflCam.projectionMatrix).invert();
   waterMat.uniforms.uTexMat.value.copy(texBias).multiply(reflCam.projectionMatrix).multiply(reflCam.matrixWorldInverse);
+  waterMat.uniforms.uTexInv.value.copy(waterMat.uniforms.uTexMat.value).invert();
 }
 // Fit each shadow cascade in front of the camera, snapped to whole texels so edges don't crawl.
 function updateShadows(){
