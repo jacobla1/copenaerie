@@ -93,6 +93,10 @@ button:focus-visible{outline:2px solid var(--ember);outline-offset:3px}
 #i-air{left:max(16px,3vw);bottom:calc(env(safe-area-inset-bottom,0px) + 18px);display:flex;gap:26px}
 #i-air .inst{position:static}
 #i-air .val{font-size:26px}
+#v-air.on{color:var(--ember)}
+#brake{position:absolute;right:max(16px,3vw);bottom:calc(env(safe-area-inset-bottom,0px) + 64px);width:84px;height:84px;border-radius:50%;font-family:var(--mono);font-size:12px;letter-spacing:.12em;text-transform:uppercase;background:rgba(8,10,16,.35);border:1px solid var(--hair);color:var(--ink);touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
+#brake.on{border-color:var(--ember);color:var(--ember)}
+#brake[hidden]{display:none}
 #compass{position:absolute;left:50%;top:calc(env(safe-area-inset-top,0px) + 16px);transform:translateX(-50%);width:min(280px,46vw);height:44px;overflow:hidden;mask-image:linear-gradient(90deg,transparent,#000 22%,#000 78%,transparent);-webkit-mask-image:linear-gradient(90deg,transparent,#000 22%,#000 78%,transparent)}
 #tape{position:absolute;left:0;top:0;height:22px;will-change:transform}
 #tape span{position:absolute;top:0;transform:translateX(-50%);font-family:var(--mono);font-size:11px;color:var(--ink-dim)}
@@ -154,13 +158,14 @@ button:focus-visible{outline:2px solid var(--ember);outline-offset:3px}
   <div id="compass"><div id="tape"></div><div id="hdg">000°</div></div>
   <div class="inst" id="i-dist"><span class="lab">Distance</span><span class="val" id="v-range">0<small>m</small></span></div>
   <div class="inst" id="i-air">
-    <div class="inst"><span class="lab">Airspeed</span><span class="val" id="v-spd">120<small>km/h</small></span></div>
+    <div class="inst"><span class="lab" id="v-air">Airspeed</span><span class="val" id="v-spd">120<small>km/h</small></span></div>
     <div class="inst"><span class="lab">Altitude</span><span class="val" id="v-alt">10<small>m</small></span></div>
   </div>
+  <button id="brake" type="button" hidden>Brake</button>
   <div id="marker"><div class="arrow"></div><span class="dist" id="v-dist"></span></div>
   <div id="aim" hidden></div>
   <div id="edge" class="off">Edge of the map · turning back</div>
-  <div id="hint" class="fadeable">Steer with the <b>mouse</b>, <b>arrow keys</b> or <b>WASD</b>. Drag on a touch screen. <b>Esc</b> returns to the flyby.</div>
+  <div id="hint" class="fadeable">Steer with the <b>mouse</b>, <b>arrow keys</b> or <b>WASD</b>. Hold <b>Space</b> to brake. <b>Esc</b> returns to the flyby.</div>
 </div>
 
 <div id="toast" class="ui off"><div class="t" id="toast-t"></div><div class="s" id="toast-s"></div><div class="f" id="toast-f"></div></div>
@@ -3104,6 +3109,11 @@ function buildGlider(){
   const finM = new THREE.Mesh(fin, accent); finM.position.set(0, 0.12, -2.6); g.add(finM);
   const stab = wingGeo(1.4, 0.48, 0.28, 0.08, 0.06);
   for (const side of [1,-1]){ const s = new THREE.Mesh(stab, wingM); s.position.set(0, 1.12, -3.3); s.scale.x = side; g.add(s); }
+  // airbrakes: a panel on each wing that rises as the brake comes on (updatePlay)
+  g.userData.brakes = [1,-1].map(side => {
+    const geo = new THREE.BoxGeometry(1.2, 0.3, 0.05); geo.translate(0, 0.15, 0);
+    const b = new THREE.Mesh(geo, accent); b.position.set(side*1.9, 0.25, 0.5); b.rotation.z = side*0.05; b.scale.y = 0.02; g.add(b); return b;
+  });
   // The city glider is a 3.6 m model, a third the size of Aerie's sailplane.
   g.scale.setScalar(GLIDER_SCALE);
   return g;
@@ -3352,8 +3362,9 @@ setSound(soundOn); // label only; audio starts on first click
 /* ---------------------------------------------------------------- state */
 let state='loading', T=0, intro=0, fadeIn=0, flash=0;
 const BASE = 34, VMAX = 62, VMIN = 22, CEIL = 240;
+const VBRAKE = 14; // with the airbrakes out; without them a climb only slows the glider to VMIN
 const AP = { s:0, pos:new V3(), prev:new V3(), fwd:new V3(0,0,1), roll:0 };
-const P = { pos:new V3(), prev:new V3(), fwd:new V3(), yaw:0, pitch:0, roll:0, turn:0, speed:BASE, cruise:BASE, time:0, pen:0, grace:0, shake:0, done:false, finT:0, camPos:new V3() };
+const P = { pos:new V3(), prev:new V3(), fwd:new V3(), yaw:0, pitch:0, roll:0, turn:0, speed:BASE, cruise:BASE, brake:0, floor:VMIN, time:0, pen:0, grace:0, shake:0, done:false, finT:0, camPos:new V3() };
 // the hunt: list of targets, which one is next, when it was set, how far was flown and how far it was in a straight line,
 // whether its sphere has shown, the sphere's fade (a) and burst (b), the distance trend, and recent safe positions to respawn at
 const HU = { list:[], i:0, t0:0, flown:0, straight:0, shown:false, reveals:0, a:0, b:0, spin:0, burst:null, dPrev:0, trendT:0, trend:0, snaps:[], snapT:0, edge:0 };
@@ -3512,7 +3523,7 @@ function askTilt(){
 function setTilt(on){
   tilt.on=on && tilt.dev; store.set('copenaerie-tilt', tilt.on?'on':'off');
   $('tilt').hidden=!tilt.dev; $('tilt').textContent = tilt.on ? 'Tilt on' : 'Tilt off'; $('tilt').setAttribute('aria-pressed', tilt.on?'true':'false');
-  if (tilt.dev) $('hint').innerHTML = tilt.on ? 'Tilt the phone to steer: bank to turn, tip the top away to dive. Or drag on the screen.' : 'Drag on the screen to steer. <b>Esc</b> returns to the flyby.';
+  if (tilt.dev) $('hint').innerHTML = tilt.on ? 'Tilt the phone to steer: bank to turn, tip the top away to dive. Or drag on the screen. Hold <b>Brake</b> to slow down.' : 'Drag on the screen to steer. Hold <b>Brake</b> to slow down. <b>Esc</b> returns to the flyby.';
 }
 $('tilt').addEventListener('click', () => { setTilt(!tilt.on); askTilt(); });
 addEventListener('orientationchange', () => { tilt.live=false; tilt.p0=null; });
@@ -3520,21 +3531,28 @@ setTilt(store.get('copenaerie-tilt')!=='off');
 addEventListener('keydown', e => {
   if (['ArrowUp','ArrowDown','ArrowLeft','ArrowRight','Space'].includes(e.code) && e.target.tagName!=='BUTTON') e.preventDefault();
   keys[e.code]=true;
-  if ((e.code==='Enter'||e.code==='Space') && state==='attract' && e.target.tagName!=='BUTTON') startCountdown();
+  if ((e.code==='Enter'||e.code==='Space') && !e.repeat && state==='attract' && e.target.tagName!=='BUTTON') startCountdown();
   if (e.code==='Escape' && (state==='play'||state==='countdown')) startAttract(false);
   if (e.code==='KeyM') setSound(!soundOn);
   if (e.code==='KeyR') reveal();
   if (e.code==='KeyN') setNight(!nightOn);
 });
 addEventListener('keyup', e => { keys[e.code]=false; });
-addEventListener('blur', () => { for (const k in keys) keys[k]=false; touch.id=null; });
+addEventListener('blur', () => { for (const k in keys) keys[k]=false; touch.id=null; setBrake(false); });
+// the Brake button on touch screens works for as long as a finger is on it, while another steers
+let brakeHeld=false;
+function setBrake(on){ brakeHeld=on; }
+$('brake').hidden = !(matchMedia('(pointer: coarse)').matches || tilt.dev);
+$('brake').addEventListener('pointerdown', e => { e.preventDefault(); setBrake(true); try { $('brake').setPointerCapture(e.pointerId); } catch(_){} });
+for (const n of ['pointerup','pointercancel','lostpointercapture']) $('brake').addEventListener(n, () => setBrake(false));
+$('brake').addEventListener('contextmenu', e => e.preventDefault());   // a long press
 canvas.addEventListener('pointermove', e => {
   if (e.pointerType==='mouse'){ mouse.x=e.clientX/W*2-1; mouse.y=e.clientY/Hh*2-1; mouse.active=true; }
   else if (touch.id===e.pointerId){ touch.dx=(e.clientX-touch.x0)/80; touch.dy=(e.clientY-touch.y0)/80; }
 });
 canvas.addEventListener('pointerleave', e => { if (e.pointerType==='mouse') mouse.active=false; });
 canvas.addEventListener('pointerdown', e => {
-  if (e.pointerType!=='mouse'){ touch.id=e.pointerId; touch.x0=e.clientX; touch.y0=e.clientY; touch.dx=touch.dy=0; try { canvas.setPointerCapture(e.pointerId); } catch(_){} }
+  if (e.pointerType!=='mouse'){ $('brake').hidden=false; touch.id=e.pointerId; touch.x0=e.clientX; touch.y0=e.clientY; touch.dx=touch.dy=0; try { canvas.setPointerCapture(e.pointerId); } catch(_){} }
 });
 const endTouch = e => { if (touch.id===e.pointerId){ touch.id=null; touch.dx=touch.dy=0; } };
 canvas.addEventListener('pointerup', endTouch); canvas.addEventListener('pointercancel', endTouch);
@@ -3568,20 +3586,20 @@ setDiff(diff);
 /* ---------------------------------------------------------------- modes */
 function resetTrails(){ trails.forEach(t=>t.reset()); }
 function startAttract(showResult){
-  state='attract'; fadeIn=0;
+  state='attract'; fadeIn=0; setBrake(false); P.brake=0; for (const b of glider.userData.brakes) b.scale.y=0.02;
   const G=PATH.gates;
   apReset(showResult ? G[G.length-1].s+20 : (S.n ? AP.s : G[3].s - 150));
   glider.visible=true; resetTrails();
   startShot(showResult ? 5 : 0);
   show('hud',false); show('brand',true); show('cta',true); show('caption',true); show('sound',true); show('credits',true);
   show('result', !!showResult); $('toast').classList.add('off');
-  if (showResult) setTimeout(()=>$('again').focus({preventScroll:true}), 50);
+  if (showResult) setTimeout(()=>{ if (!keys.Space) $('again').focus({preventScroll:true}); }, 50);   // still braking: letting go would press it
 }
 // The countdown glides up the inner harbour on autopilot; the first landmark is named while it runs.
 function startCountdown(){
   initAudio(); if (AC && AC.state==='suspended') AC.resume();
   state='countdown'; fadeIn=0;
-  P.time=0; P.pen=0; P.done=false; P.finT=0; P.grace=0; P.speed=BASE; P.cruise=BASE;
+  P.time=0; P.pen=0; P.done=false; P.finT=0; P.grace=0; P.speed=BASE; P.cruise=BASE; P.brake=0; P.floor=VMIN;
   const g0=PATH.gates.find(g=>g.name==='Inner harbour');
   apReset(g0.s - 3*BASE - 12);
   HU.list=pickHunt(g0.c); HU.i=0; HU.t0=0; HU.flown=0; HU.straight=0; HU.reveals=0; HU.b=0; HU.snaps.length=0; HU.snapT=0; HU.edge=0;
@@ -3713,8 +3731,12 @@ function updatePlay(dt){
   P.yaw += P.turn*1.55*dt;
   P.pitch += (inp.pitch*0.7-P.pitch)*damp(2.8,dt);
   P.cruise = Math.max(BASE, P.cruise-1.6*dt);
-  P.speed += (-Math.sin(P.pitch)*14 - (P.speed-P.cruise)*0.6)*dt;
-  P.speed = clamp(P.speed, VMIN, VMAX);
+  // airbrakes: more drag toward a lower speed, and less pull from a dive
+  const braking = !P.done && (keys.Space || keys.ShiftLeft || brakeHeld), k = P.brake += ((braking?1:0)-P.brake)*damp(9,dt);
+  P.speed += (-Math.sin(P.pitch)*14*(1-0.7*k) - (P.speed-(P.cruise + (VBRAKE-P.cruise)*k))*(0.6+0.8*k))*dt;
+  P.floor = braking ? VBRAKE : Math.min(VMIN, Math.max(P.floor, Math.min(P.speed, VMIN))+6*dt);   // let go, and it climbs back rather than jumping
+  P.speed = clamp(P.speed, P.floor, VMAX);
+  for (const b of glider.userData.brakes) b.scale.y = Math.max(0.02, k);
   P.roll += (-P.turn*1.0-P.roll)*damp(5,dt);
   P.fwd.set(Math.sin(P.yaw)*Math.cos(P.pitch), Math.sin(P.pitch), Math.cos(P.yaw)*Math.cos(P.pitch));
   P.prev.copy(P.pos);
@@ -3752,6 +3774,7 @@ function updateHud(){
   $('edge').textContent = HU.edge===2 ? 'Edge of the map · turning back' : 'Edge of the map ahead';
   $('v-time').textContent=fmt(P.time);
   $('i-pen').textContent = P.pen>0 ? '+'+P.pen.toFixed(1)+' s penalty' : '';
+  const bk=state==='play' && P.brake>0.5; $('v-air').textContent = bk ? 'Airbrake' : 'Airspeed'; $('v-air').classList.toggle('on', bk); $('brake').classList.toggle('on', bk);
   $('v-spd').innerHTML=Math.round(P.speed*3.6)+'<small>km/h</small>';
   $('v-alt').innerHTML=Math.round(Math.max(P.pos.y,0))+'<small>m</small>';
   const hdg=((Math.atan2(P.fwd.x,-P.fwd.z)*180/Math.PI)+360)%360;

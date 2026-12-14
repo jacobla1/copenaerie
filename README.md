@@ -17,6 +17,7 @@ python3 -m http.server 8765
 
 - Mouse, arrow keys or WASD to steer
 - On phones and tablets, tilt to steer: bank the phone like a steering wheel to turn, tip the top edge away to dive and back to climb. Level is however the phone is held when the run starts. The **Tilt** button switches back to dragging on the screen. Add `?tilt=1` to try it with a desktop browser's sensor emulation
+- Hold **Space** (or the left **Shift** key, or the **Brake** button on a touch screen) for the airbrakes: they slow the glider from 120 to about 50 km/h. Climbing slows it too, to about 80
 - **R** (or the **Reveal** button) shows where the current landmark is, for a 30 s penalty
 - **Esc** returns to the flyby
 - **M** toggles sound
