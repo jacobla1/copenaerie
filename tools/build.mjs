@@ -272,6 +272,21 @@ for (const h of HAND){
 {
   const kt=blds.find(b=>Math.hypot(b.cx-160.4, b.cz-70.6)<12 && Math.abs(Math.abs(b.A)-3139)<200);
   if (kt){ kt.colW=0xc9b896; kt.noFacade=true; hand.teater=[147.35, 40.9, Math.atan2(-9.8, 25.5)]; }
+  // Magasin du Nord (Kongens Nytorv 13, 1893-94): its front, domes and stepped roof are built by hand; hide its
+  // footprint record and the separate entrance-canopy record so old walls, melted roof and chimneys stay out of the way.
+  const mg=blds.find(b=>Math.abs(Math.abs(b.A)-9730)<300 && Math.hypot(b.cx-20, b.cz-110)<45);
+  if (mg){
+    mg.wall=96; mg.noFacade=true;
+    hand.magasin={ front:[74.7, 61.8, 81.4, 139.5], rings:mg.rings.map(r=>r.map(p=>[+p[0].toFixed(1), +p[1].toFixed(1)])) };
+    for (const s of blds) if (s!==mg && Math.abs(s.A)<40 && Math.hypot(s.cx-79.5, s.cz-100.4)<5){ s.wall=96; s.noFacade=true; }
+  }
+  // Hotel d'Angleterre (Vilhelm Dahlerup & Georg E.W. Møller, 1872-75), Kongens Nytorv 34: its white front, mansards,
+  // Palm Court skylight and Hovedvagtsgade wing are built by hand; hide its footprint record and chimneys.
+  const ha=blds.find(b=>Math.abs(Math.abs(b.A)-2593)<150 && Math.hypot(b.cx-17.5, b.cz+46.0)<20);
+  if (ha){
+    ha.wall=96; ha.noFacade=true;
+    hand.angleterre={ front:[54.09, -74.42, 67.98, -35.63], rings:ha.rings.map(r=>r.map(p=>[+p[0].toFixed(1), +p[1].toFixed(1)])) };
+  }
   const sh=blds.find(b=>b.year===2007 && Math.abs(Math.abs(b.A)-6744)<300 && Math.hypot(b.cx-685, b.cz+33)<40);
   const sh2=blds.find(b=>b.year===2007 && Math.abs(Math.abs(b.A)-704)<60 && Math.hypot(b.cx-718.5, b.cz+17.6)<20);
   hand.glass=[];

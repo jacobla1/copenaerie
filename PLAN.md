@@ -48,7 +48,7 @@ For orientation, ms per frame on the development Mac on 14 December 2026 (1400 �
 
 ## 1. Kongens Nytorv
 
-Statue and square built; building fronts still to do.
+Statue, square, Hotel d'Angleterre and Magasin du Nord built; Charlottenborg's front still to do.
 
 - [x] Measure the square from the aerial photo and the laser scan
 - [x] Sculpt Christian V on horseback and the four figures round the plinth (same method as `tools/gefion.mjs`)
@@ -57,8 +57,8 @@ Statue and square built; building fronts still to do.
 - [x] Benches, lamps, the kiosk and the metro entrances
 - [ ] Closer to the real statue, from the photographs on Wikimedia Commons (Category:Christian V (equestrian statue)): Envy should lie on his back with one leg raised to the horse's belly and his head over the front edge; the pedestal is round-ended sandstone with coats of arms on the ends; the fence stands on stone posts
 - [ ] The metro's other surface parts checked against photographs: stairwells and skylight are still simplified
-- [ ] Hotel d'Angleterre's front
-- [ ] Magasin du Nord's front
+- [x] Hotel d'Angleterre's front
+- [x] Magasin du Nord's front
 - [ ] Charlottenborg's front
 - [x] Collisions, and the square as a landmark in the hunt
 
@@ -92,6 +92,7 @@ Today: 17,900 trees share one faceted ball shape.
 Today: many roofs look melted. The mesh follows every bump in the laser scan, and the photo smears down steep parts. This is the riskiest step: it changes the shape of nearly every building, and the collisions with it.
 
 - [ ] Fit clean planes and sharp ridges to the laser scan, in one neighbourhood
+- [ ] The aerial photo is not a true orthophoto: at Magasin du Nord it leans roofs about 0.2 m east and 0.03 m north for every metre of height, so a 30 m roof sits 6 m off its walls in the photo. Measure this lean across the city and correct the photo draped on roofs (`buildMagasin` does it for its own roofs with `capLean`)
 - [ ] **Show that neighbourhood and decide whether to go on**
 - [ ] The rest of the city; check collisions, chimneys and the size of `data/roofs.bin.gz`
 - [ ] Tiles, slate and metal seams
@@ -111,6 +112,8 @@ Today: the windows are good, but walls are plain and some are blank.
 
 ## Log
 
+- **2026-12-15:** Hotel d'Angleterre (Kongens Nytorv 34) built by hand in `buildAngleterre` (`index.html`), reusing Magasin's hoisted helpers (`blockPrism`, `ridgeRoof`, `capLean`, `letters`); its old BBR record and chimneys are hidden in `tools/build.mjs`. Every footprint, roof deck and step is measured from the 0.4 m laser scan and BBR outline: the 15-bay white neoclassical Kongens Nytorv front with NE/SE chamfered corners and Østergade return, ground-floor portico (*D'ANGLETERRE*) and café veranda, central attic pediment (*HOTEL D'ANGLETERRE*) with three flagpoles, steep dark-slate mansard (19.5→27.1 m) with arched dormers, glazed Palm Court skylight pyramid (11.5→13.7 m) inside its 4-sided courtyard galleries, inner west wing (21.5 m), and the 82 m wing along Hovedvagtsgade to the chamfered NW corner at Ny Østergade (19.8→21.4 m mansard with 18 bays of windows and dormers, plus recessed rooftop penthouses to 24.5 m). Facade ornament, window proportions, portico details and awnings are modelled by eye against oblique photos. Against the 0.4 m laser scan, 68% of the building's footprint is within 1 m and 82% within 2 m (median error 0.42 m). Built by Gemini; Claude then closed the back of the front roof, which was open between 19.5 and 27 m, and turned the front dormers' roofs the right way. Slate mansards and the Palm Court glass pyramid use kind 12 (no night glow); the Kongens Nytorv palace front is floodlit (kind 13/14) while Hovedvagtsgade and Ny Østergade side wings use un-floodlit plaster (kind 4).
+- **2026-12-15:** Magasin du Nord (Kongens Nytorv 13) built by hand in `buildMagasin` (`index.html`); its footprint, the canopy record and the chimneys on it are hidden in `tools/build.mjs`. The front on the square was made by Gemini from photographs and is modelled by eye: 21 bays, entrance canopy, balconies, mansards with *MAGASIN DU NORD*, corner pavilions, the dome with clock, figures, lantern and spire (46 m). Claude then rebuilt the rest of the block to Bremerholm from the laser scan, because the first version had placed it by the aerial photo, which leans tall roofs east (see step 4), and had left the upper block floating 18 m up over a hole to the street. Now 71% of the block's roof is within 1 m of the scan and 81% within 2 m; most of the rest is wall edges and courtyards. Also added: windows on the south end wall in Vingårdstræde, lettering in place of plain gold strips (*MAGASIN DU NORD* on the north pavilion and over the entrance, *HOTEL DU NORD*, *TH. WESSEL & VETT.*), the sign on posts above Lille Kongensgade, and seated figures on the dome in place of blocks. Slate and glass roofs are no longer floodlit at night; the lantern still is.
 - **2026-12-14:** Kongens Nytorv corrected against photographs: the king resculpted (helmet, face, mantle, baton, saddlecloth), the kiosk rebuilt, and the metro lift moved to its real place as a glass tower. What had been taken for the lift is a food stand. `tools/christian5.mjs` had a wrong term in its triangle reduction (`q[8]*z`, now `2*q[8]*z`), which had roughened the whole sculpture.
 - **2026-12-14:** Kongens Nytorv statue (`tools/christian5.mjs` → `data/christian5.bin.gz`), pedestal, Krinsen garden, double tree rings, benches, lamps, kiosk, metro entrances, collisions and hunt landmark built (building fronts still to do).
 - **2026-12-14:** `CLAUDE.md` (also linked as `AGENTS.md` and `GEMINI.md` for other tools), `tools/shots.py` and `tools/sculpt_preview.py` added.

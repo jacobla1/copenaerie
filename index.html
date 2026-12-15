@@ -438,7 +438,9 @@ const cityMat = new THREE.ShaderMaterial({
       vec3 revN = n, gN = n, fcol = vec3(0.0), inAlb = vec3(0.0), inEm = vec3(0.0);
       // taken outside any branch so the derivatives behind them stay defined
       // the epsilon keeps a sub-pixel triangle's face normal from normalising zero to NaN, which the bloom would spread into a black square
-      vec3 pho = photo(vW.xz), fn = normalize(cross(dFdx(vW), dFdy(vW)) + vec3(0.0, 1e-7, 0.0));
+      // a roof marked with a floor height of -1 carries where the aerial photo shows it (vWin.xw): the photo leans tall
+      // buildings over by a few metres, so their roofs would otherwise wear the street beside them (capLean)
+      vec3 pho = photo(vW.xz + (vWin.z < -0.5 ? vWin.xw : vec2(0.0))), fn = normalize(cross(dFdx(vW), dFdy(vW)) + vec3(0.0, 1e-7, 0.0));
       float fwH = fwidth(h), fwU = fwidth(vWin.x);
       if (kind > 21.5){
         alb *= 0.72 + 0.36*vnoise(vec2(vW.x + vW.y*0.7, vW.z - vW.y*0.6)*2.3) + 0.2*vnoise(vec2(vW.x - vW.y, vW.z + vW.y)*9.0);
@@ -2244,6 +2246,8 @@ function buildLandmarks(){
   rider(571.5, -463.8, Math.atan2(-463.8+560.6, 571.5-336.1), 4.6, [214,210,200], [84,124,108]);
   if (H.slotskirke) buildSlotsholmen(H.slotskirke);
   if (H.teater) buildTeater(H.teater);
+  if (H.magasin) buildMagasin(H.magasin);
+  if (H.angleterre) buildAngleterre(H.angleterre);
   if (H.holmens){ buildHolmens(H.holmens); buildHolmensGables(); }
   if (H.kgldome) buildTeaterDome(H.kgldome);
   if (H.natbank) buildNatbank(H.natbank);
@@ -2980,6 +2984,1018 @@ function buildTeater([fx, fz, ang]){
   { const [x,z]=at(0,0.3); box(T, x, z, ang, 13.6, 0.35, G0+5.6, G0+6.0, sand, 13); }
   { const [x,z]=at(0,2.2); box(T, x, z, ang, 9.5, 2.0, G0, G0+0.45, sandL, 13); }                 // the steps
   for (const s of [-11.5,11.5]){ const [x,z]=at(s,3.6); box(T, x, z, ang, 1.2, 1.2, G0, G0+2.2, sand, 13); box(T, x, z, ang, 0.5, 0.45, G0+2.2, G0+3.3, bz, 14); ball(T, x, G0+3.55, z, 0.25, bz, 14, 6); solid(x, z, 1.4, G0+3.8); }
+}
+// Shared helpers for hand-built blocks (Magasin du Nord, Hotel d'Angleterre): polygon rings, collision raster,
+// lean-corrected photo roofs, ground-up flat-roofed prisms, pitched/hipped roofs, arched windows, and gilded lettering.
+const BLOCK_FONT={
+  M:[[-1,0,-1,1],[-1,1,0,0.35],[0,0.35,1,1],[1,1,1,0]], A:[[-1,0,0,1],[0,1,1,0],[-0.55,0.36,0.55,0.36]],
+  G:[[0.9,0.85,-0.5,1],[-0.5,1,-1,0.5],[-1,0.5,-0.5,0],[-0.5,0,0.9,0],[0.9,0,0.9,0.48],[0.1,0.48,0.9,0.48]],
+  S:[[0.9,0.85,-0.6,1],[-0.6,1,-0.9,0.65],[-0.9,0.65,0.9,0.35],[0.9,0.35,0.6,0],[0.6,0,-0.9,0.15]],
+  I:[[0,0,0,1]], N:[[-0.85,0,-0.85,1],[-0.85,1,0.85,0],[0.85,0,0.85,1]],
+  D:[[-0.85,0,-0.85,1],[-0.85,1,0.4,0.95],[0.4,0.95,0.9,0.5],[0.9,0.5,0.4,0.05],[0.4,0.05,-0.85,0]],
+  U:[[-0.85,1,-0.85,0.2],[-0.85,0.2,0,0],[0,0,0.85,0.2],[0.85,0.2,0.85,1]],
+  O:[[-0.85,0.2,-0.85,0.8],[-0.85,0.8,0,1],[0,1,0.85,0.8],[0.85,0.8,0.85,0.2],[0.85,0.2,0,0],[0,0,-0.85,0.2]],
+  R:[[-0.85,0,-0.85,1],[-0.85,1,0.55,1],[0.55,1,0.85,0.72],[0.85,0.72,0.55,0.48],[0.55,0.48,-0.85,0.48],[0.05,0.48,0.88,0]],
+  T:[[-1,1,1,1],[0,1,0,0]], H:[[-0.85,0,-0.85,1],[0.85,0,0.85,1],[-0.85,0.5,0.85,0.5]], L:[[-0.8,1,-0.8,0],[-0.8,0,0.85,0]],
+  E:[[0.85,1,-0.8,1],[-0.8,1,-0.8,0],[-0.8,0,0.85,0],[-0.8,0.5,0.5,0.5]], V:[[-1,1,0,0],[0,0,1,1]],
+  W:[[-1,1,-0.5,0],[-0.5,0,0,0.6],[0,0.6,0.5,0],[0.5,0,1,1]], '.':[[0,0,0,0.12]], "'":[[0.05,0.70,0.15,1.0]],
+  '&':[[0.9,0,-0.5,0.75],[-0.5,0.75,-0.1,1],[-0.1,1,0.3,0.75],[0.3,0.75,-0.9,0.25],[-0.9,0.25,-0.4,0],[-0.4,0,0.2,0.1],[0.2,0.1,0.8,0.45]],
+};
+function letters(T, txt, cx, y0, cz, fnx, fnz, hL, c=[208,168,72], kind=14, off=0.06, both=false){
+  const rx=fnz, rz=-fnx, step=hL*0.82, hw=hL*0.3, st=hL*0.075, x0=-(txt.length-1)/2*step;
+  const Q=(a,y,o)=>[cx+rx*a+fnx*o, GROUND+y, cz+rz*a+fnz*o];
+  for (let i=0;i<txt.length;i++) for (const [ax,ay,bx,by] of BLOCK_FONT[txt[i]]||[]){
+    const a0=x0+i*step+ax*hw, y0a=y0+ay*hL, a1=x0+i*step+bx*hw, y1a=y0+by*hL, l=Math.hypot(a1-a0, y1a-y0a)||1, pa=-(y1a-y0a)/l*st, py=(a1-a0)/l*st;
+    quad(T, [Q(a0-pa,y0a-py,off),Q(a0+pa,y0a+py,off),Q(a1+pa,y1a+py,off),Q(a1-pa,y1a-py,off)], [fnx,0,fnz], c, kind, 0);
+    if (both) quad(T, [Q(a0-pa,y0a-py,off-0.04),Q(a0+pa,y0a+py,off-0.04),Q(a1+pa,y1a+py,off-0.04),Q(a1-pa,y1a-py,off-0.04)], [-fnx,0,-fnz], c, kind, 0);
+  }
+}
+function blockRing(pts, out=true){
+  const flat=a=>new Float32Array(a.flatMap(p=>[p[0],p[1]])), r=flat(pts);
+  return (ringArea(r)>0)===out ? r : flat(pts.slice().reverse());
+}
+function setBlockCol(r, yTop){ rasterFill([r], j=>{ const v=Math.round((GROUND+yTop)*10); if (v>H2[j]) H2[j]=v; }); }
+// Flat roof wearing the aerial photo, shifted back for the photo's tall-roof lean (0.2 m east, 0.03 m north per metre)
+// and split at the photo tiles' Z boundary so each piece samples its own tile.
+function capLean(pts, h, holes=[]){
+  const LEAN=[0.2, -0.03], ZT=bounds[1]+TILE*Math.ceil((45-bounds[1])/TILE);
+  const clipZ=(arr, zc, below)=>{ const out=[], inn=p=>below ? p[1]<=zc : p[1]>=zc;
+    arr.forEach((p,i)=>{ const q=arr[(i+1)%arr.length];
+      if (inn(p)) out.push(p);
+      if (inn(p)!==inn(q)){ const f=(zc-p[1])/(q[1]-p[1]); out.push([p[0]+(q[0]-p[0])*f, zc]); } });
+    return out; };
+  for (const below of [true, false]){
+    const part=clipZ(pts, ZT, below); if (part.length<3) continue;
+    const r=blockRing(part), T=tileFor(...centroid(r)), base=T.n;
+    cap(T, [r, ...holes.map(q=>blockRing(q, false))], GROUND+h, [150,150,150], 17, 0);
+    for (let i=base;i<T.n;i++){ const w=T.win.a; w[i*4]=LEAN[0]*h; w[i*4+2]=-1; w[i*4+3]=LEAN[1]*h; }
+  }
+}
+// A solid block from the street (or y0) up to a lean-corrected flat roof at h, with an optional parapet and H2 collision.
+function blockPrism(pts, h, wc, wk=2, fh=3.5, par=0, y0=0){
+  const r=blockRing(pts), [cx,cz]=centroid(r), T=tileFor(cx,cz), win=wk<9;
+  walls(T, r, GROUND+y0, GROUND+h, wc, wk, hash(cx*0.17+cz*0.31), fh, win ? Math.ceil(h/fh) : 0);
+  if (par>0){
+    const o=insetRing(r, 0.25), op=[]; for (let i=0;i<o.length;i+=2) op.push([o[i], o[i+1]]);
+    walls(T, r, GROUND+h, GROUND+h+par, shade(wc,0.85), 19, 0, 3, 0);
+    walls(T, blockRing(op, false), GROUND+h, GROUND+h+par, shade(wc,0.7), 19, 0, 3, 0);
+    cap(T, [r, o], GROUND+h+par, shade(wc,0.75), 19, 0);
+    capLean(op, h);
+  } else capLean(pts, h);
+  setBlockCol(r, h+par); return r;
+}
+// A pitched or hipped roof over quad A-B-C-D (A-B and D-C its eaves) from y0 to a ridge at y1 stopping hipA/hipB from ends.
+function ridgeRoof(A, B, C, D, y0, y1, c, k, hipA, hipB, wc){
+  const M0=[(A[0]+D[0])/2, (A[1]+D[1])/2], M1=[(B[0]+C[0])/2, (B[1]+C[1])/2], l=Math.hypot(M1[0]-M0[0], M1[1]-M0[1]);
+  const dx=(M1[0]-M0[0])/l, dz=(M1[1]-M0[1])/l, R0=[M0[0]+dx*hipA, M0[1]+dz*hipA], R1=[M1[0]-dx*hipB, M1[1]-dz*hipB];
+  const T=tileFor(...M0), Y=(p,y)=>[p[0], GROUND+y, p[1]];
+  quad(T, [Y(A,y0),Y(B,y0),Y(R1,y1),Y(R0,y1)], [0,1,0], c, k, 0);
+  quad(T, [Y(D,y0),Y(C,y0),Y(R1,y1),Y(R0,y1)], [0,1,0], c, k, 0);
+  quad(T, [Y(A,y0),Y(D,y0),Y(R0,y1),Y(R0,y1)], hipA>0 ? [0,1,0] : [-dx,0,-dz], hipA>0 ? c : wc, hipA>0 ? k : 19, 0);
+  quad(T, [Y(B,y0),Y(C,y0),Y(R1,y1),Y(R1,y1)], hipB>0 ? [0,1,0] : [dx,0,dz], hipB>0 ? c : wc, hipB>0 ? k : 19, 0);
+  setBlockCol(blockRing([A,B,C,D]), y1);
+}
+function archPts(hw, y0, h, shape){
+  const pts=[[-hw,y0],[hw,y0]];
+  if (shape==='rect'){ pts.push([hw,y0+h],[-hw,y0+h]); return pts; }
+  const N=hw>1.8 ? 10 : 6;
+  if (shape==='round'){ const ys=y0+h-hw; for (let k=0;k<=N;k++){ const a=k/N*Math.PI; pts.push([Math.cos(a)*hw, ys+Math.sin(a)*hw]); } return pts; }
+  if (shape==='seg'){ const rise=Math.min(hw*0.40, h*0.24), ys=y0+h-rise; for (let k=0;k<=N;k++){ const a=k/N*Math.PI; pts.push([Math.cos(a)*hw, ys+Math.sin(a)*rise]); } return pts; }
+  return pts;
+}
+// Magasin du Nord (Henri Glæsel & Albert Jensen, 1893-94), Kongens Nytorv 13: 21-bay French Renaissance Revival front
+// (3 + 6 + 3 + 6 + 3) in warm sandstone under a dark-slate mansard, two corner pavilions with flagpoles and the central
+// bell dome, belvedere lantern and spire (44.5 m), plus the stepped roofs of the full block back to Bremerholm.
+// Position, footprint and heights measured from the 10 cm aerial photo and 0.4 m laser scan; facade details from photos.
+function buildMagasin(M){
+  const [x0,z0,x1,z1]=M.front, G0=GROUND, L=Math.hypot(x1-x0, z1-z0);
+  const ux=(x1-x0)/L, uz=(z1-z0)/L, nx=uz, nz=-ux, ang=Math.atan2(uz, ux);
+  const P=(s,t,y)=>[x0+ux*s-nx*t, G0+y, z0+uz*s-nz*t];
+  const XZ=(s,t)=>[x0+ux*s-nx*t, z0+uz*s-nz*t];
+  const E=[nx,0,nz], W=[-nx,0,-nz], Ndir=[-ux,0,-uz], Sdir=[ux,0,uz];
+  const sand=[174,156,134], sandL=[196,178,154], sandD=[136,120,102], sandW=[162,146,126];
+  const slate=[72,70,76], slateL=[96,94,102], slateD=[50,48,54], iron=[30,28,30], bronze=[58,55,52];
+  const gold=[208,168,72], pane=[28,32,36], glassSky=[76,94,108], cream=[236,230,214], redTile=[176,98,72];
+  const ring=blockRing, setCol=setBlockCol, prism=blockPrism;
+  const Tfor=(x,z)=>tileFor(x,z);
+  const Tf=s=>Tfor(...XZ(s, 4));
+  // helper: box in front-aligned (s, t, y) coordinates (s along front, t inward west, y above GROUND)
+  const fbox=(s0, s1, t0, t1, y0, y1, c, kind, under=false)=>{
+    const sm=(s0+s1)/2, tm=(t0+t1)/2, [x,z]=XZ(sm,tm), T=Tfor(x,z);
+    box(T, x, z, ang, Math.abs(s1-s0)/2, Math.abs(t1-t0)/2, G0+y0, G0+y1, c, kind);
+    if (under) quad(T, [P(s0,t0,y0),P(s1,t0,y0),P(s1,t1,y0),P(s0,t1,y0)], [0,-1,0], shade(c,0.72), kind, 0);
+  };
+  // helper: open wrought-iron cresting railing around a rectangle [s0..s1] x [t0..t1] at height y0..y1
+  const crestRail=(s0, s1, t0, t1, y0, y1)=>{
+    const th=0.045;
+    for (const y of [y0+0.08, y1]){
+      fbox(s0, s1, t0-th, t0+th, y-th, y+th, iron, 19); fbox(s0, s1, t1-th, t1+th, y-th, y+th, iron, 19);
+      fbox(s0-th, s0+th, t0, t1, y-th, y+th, iron, 19); fbox(s1-th, s1+th, t0, t1, y-th, y+th, iron, 19);
+    }
+    const ns=Math.max(4, Math.round((s1-s0)/0.65)), nt=Math.max(3, Math.round((t1-t0)/0.65));
+    for (let k=0;k<=ns;k++){ const s=s0+(s1-s0)*k/ns; fbox(s-0.025,s+0.025,t0-0.025,t0+0.025,y0,y1,iron,19); fbox(s-0.025,s+0.025,t1-0.025,t1+0.025,y0,y1,iron,19); }
+    for (let k=1;k<nt;k++){ const t=t0+(t1-t0)*k/nt; fbox(s0-0.025,s0+0.025,t-0.025,t+0.025,y0,y1,iron,19); fbox(s1-0.025,s1+0.025,t-0.025,t+0.025,y0,y1,iron,19); }
+  };
+  // helper: disc facing (nx,nz) with chosen material kind (kind 13 gets warm night floodlighting, e.g. clock face)
+  const discK=(T, x, y, z, dnx, dnz, r, c, o, kind, rx=1, ry=1)=>{
+    const tx=-dnz, tz=dnx, Q=a=>[x+tx*Math.cos(a)*r*rx+dnx*o, y+Math.sin(a)*r*ry, z+tz*Math.cos(a)*r*rx+dnz*o], C=[x+dnx*o, y, z+dnz*o];
+    for (let k=0;k<14;k++) quad(T, [Q(k/14*Math.PI*2), Q((k+1)/14*Math.PI*2), C, C], [dnx,0,dnz], c, kind, 0);
+  };
+  // helper: arched/segmental/rectangular/round window on the east front with reflective & night-lit glass (kind 3).
+  // Maps aWin.y into [fl*4+0.45, fl*4+1.80] so fy stays below 0.5 (avoids cityMat's built-in mid-bar on kind 3).
+  // the face the window helpers draw on: the front, unless endFace() has turned them to one of the end walls
+  let FP=P, FE=E, FB=fbox, FT=Tf;
+  const endFace=(south)=>{
+    if (south){ FP=(a,d,y)=>P(L-d, a, y); FE=Sdir; FB=(s0,s1,t0,t1,...r)=>fbox(L-t1, L-t0, s0, s1, ...r); FT=()=>Tf(L); }
+    else { FP=(a,d,y)=>P(d, a, y); FE=Ndir; FB=(s0,s1,t0,t1,...r)=>fbox(t0, t1, s0, s1, ...r); FT=()=>Tf(0); }
+  };
+  const frontFace=()=>{ FP=P; FE=E; FB=fbox; FT=Tf; };
+  const glassFan=(T, cx, yLo, yHi, pts, s, t, o, fl, seed)=>{
+    const cy=(yLo+yHi)/2, c3=FP(s+cx, t-o, cy), spanY=Math.max(0.2, yHi-yLo);
+    const cv=T.vert(c3[0],c3[1],c3[2], FE[0],0,FE[2], pane, 2.0, fl*4+1.1, 4, 4, 3, seed, 10, 0);
+    const vs=pts.map(([ds,dy])=>{
+      const q=FP(s+ds, t-o, dy), u=clamp(2+(ds-cx)*0.45, 0.5, 3.5), hy=fl*4+clamp(0.45+(dy-yLo)/spanY*1.32, 0.42, 1.82);
+      return T.vert(q[0],q[1],q[2], FE[0],0,FE[2], pane, u, hy, 4, 4, 3, seed, 10, 0);
+    });
+    for (let i=0;i<vs.length;i++){
+      const j=(i+1)%vs.length, A=FP(s+pts[i][0],t-o,pts[i][1]), B=FP(s+pts[j][0],t-o,pts[j][1]);
+      const fn=faceN(c3[0],c3[1],c3[2], A[0],A[1],A[2], B[0],B[1],B[2]);
+      if (fn.x*FE[0]+fn.z*FE[2]>0) T.tri(cv,vs[i],vs[j]); else T.tri(cv,vs[j],vs[i]);
+    }
+  };
+  const magWin=(s, t, y0, w, h, shape, fl, seed, mulls=2)=>{
+    const T=FT(s), hw=w/2;
+    // stone surround & sill
+    const sur=archPts(hw+0.18, y0-0.12, h+0.30, shape);
+    facePoly(T, sur, (ds,dy)=>FP(s+ds, t-0.08, dy), FE, sandL, 13);
+    FB(s-hw-0.24, s+hw+0.24, t-0.22, t+0.02, y0-0.20, y0-0.02, sandL, 13, true);
+    // dark iron outer frame
+    const fr=archPts(hw+0.04, y0, h+0.04, shape);
+    facePoly(T, fr, (ds,dy)=>FP(s+ds, t-0.12, dy), FE, iron, 19);
+    // reflective night-lit glass pane
+    const gp=archPts(hw-0.06, y0+0.06, h-0.10, shape);
+    glassFan(T, 0, y0+0.06, y0+h-0.04, gp, s, t, 0.16, fl, seed);
+    // slender dark mullions + transom bar at arch spring line
+    if (mulls>0){
+      const yt=shape==='round' ? y0+h-hw : shape==='seg' ? y0+h-Math.min(hw*0.40,h*0.24) : y0+h*0.74;
+      quad(T, [FP(s-hw+0.04,t-0.19,yt-0.03),FP(s+hw-0.04,t-0.19,yt-0.03),FP(s+hw-0.04,t-0.19,yt+0.03),FP(s-hw+0.04,t-0.19,yt+0.03)], FE, iron, 19, 0);
+      for (let m=1;m<=mulls;m++){
+        const ds=-hw+w*m/(mulls+1);
+        quad(T, [FP(s+ds-0.025,t-0.19,y0+0.04),FP(s+ds+0.025,t-0.19,y0+0.04),FP(s+ds+0.025,t-0.19,yt),FP(s+ds-0.025,t-0.19,yt)], FE, iron, 19, 0);
+      }
+    }
+  };
+  const magOculus=(s, t, cy, r, fl, seed, frameC=sandL)=>{
+    const T=FT(s), N=14, ringPts=rr=>Array.from({length:N},(_,k)=>{ const a=k/N*Math.PI*2; return [Math.cos(a)*rr, cy+Math.sin(a)*rr]; });
+    facePoly(T, ringPts(r+0.24), (ds,dy)=>FP(s+ds, t-0.09, dy), FE, frameC, 13);
+    facePoly(T, ringPts(r+0.05), (ds,dy)=>FP(s+ds, t-0.13, dy), FE, iron, 19);
+    glassFan(T, 0, cy-r, cy+r, ringPts(r-0.04), s, t, 0.17, fl, seed);
+    quad(T, [FP(s-r,t-0.20,cy-0.035),FP(s+r,t-0.20,cy-0.035),FP(s+r,t-0.20,cy+0.035),FP(s-r,t-0.20,cy+0.035)], FE, iron, 19, 0);
+    quad(T, [FP(s-0.035,t-0.20,cy-r),FP(s+0.035,t-0.20,cy-r),FP(s+0.035,t-0.20,cy+r),FP(s-0.035,t-0.20,cy+r)], FE, iron, 19, 0);
+  };
+  // seeds that hash above 0.6 in cityMat's ground-floor shop lighting check (keeps ground shopfronts warmly lit at night)
+  const shopSeeds=[0.04,0.12,0.23,0.31,0.44,0.52,0.63,0.74,0.82,0.91];
+  let shopI=0; const nextShop=()=>shopSeeds[shopI++%shopSeeds.length];
+
+  // ==================== 1. KONGENS NYTORV FRONT BUILDING (78 m, 21 BAYS) ====================
+  const sNP=10.6, sNW=31.1, sCP=46.9, sSW=67.4, sC=L/2;
+  fbox(sNP, sNW, 0.0, 10.2, 0, 20.3, sand, 13);
+  fbox(sCP, sSW, 0.0, 10.2, 0, 20.3, sand, 13);
+  fbox(0.0, sNP, -0.35, 9.4, 0, 21.4, sand, 13);
+  fbox(sSW, L, -0.35, 10.2, 0, 21.4, sand, 13);
+  fbox(sNW, sCP, -0.85, 10.6, 0, 25.5, sand, 13);
+  {
+    const rr=new Float32Array([...XZ(sSW,10.28),...XZ(sCP,10.28)]);
+    walls(Tfor(...XZ(57,10.5)), rr, G0+10.8, G0+23.8, sandW, 1, 0.42, 3.6, 6);
+  }
+  fbox(-0.15, 0.15, -0.45, 7.6, 19.7, 21.4, sandL, 13);
+  { // the north end's attic above Kongens Nytorv 15: MAGASIN DU NORD in gilt on black, as in photographs from the square
+    fbox(-0.16, 0.0, 0.9, 6.5, 18.55, 21.15, [26,24,24], 19);
+    const [lx,lz]=XZ(-0.17, 3.7);
+    letters(Tf(0), 'MAGASIN', lx, 20.0, lz, Ndir[0], Ndir[2], 0.85, gold, 14, 0.0);
+    letters(Tf(0), 'DU NORD', lx, 18.85, lz, Ndir[0], Ndir[2], 0.85, gold, 14, 0.0);
+  }
+
+  // Horizontal mouldings, rusticated plinth, string courses & grand cornice across all 5 sections
+  const secs=[[0,sNP,-0.35],[sNP,sNW,0],[sNW,sCP,-0.85],[sCP,sSW,0],[sSW,L,-0.35]];
+  for (const [sa,sb,tf] of secs){
+    fbox(sa, sb, tf-0.14, tf+0.05, 0, 0.65, sandD, 13);
+    fbox(sa, sb, tf-0.48, tf+0.05, 5.55, 6.00, sandL, 13, true);
+    fbox(sa, sb, tf-0.28, tf+0.05, 10.95, 11.45, sandL, 13, true);
+    fbox(sa, sb, tf-0.26, tf+0.05, 15.60, 16.05, sandL, 13, true);
+    fbox(sa, sb, tf-0.30, tf+0.05, 19.45, 19.85, sandD, 13);
+    fbox(sa, sb, tf-0.66, tf+0.05, 19.85, 20.42, sandL, 13, true);
+    // Continuous wrought-iron balcony railing above ground floor
+    fbox(sa, sb, tf-0.46, tf-0.38, 6.68, 6.76, iron, 19);
+    fbox(sa, sb, tf-0.46, tf-0.38, 6.04, 6.10, iron, 19);
+    const nbal=Math.max(4, Math.round((sb-sa)/1.05));
+    for (let k=0;k<=nbal;k++){ const bs=sa+(sb-sa)*k/nbal; fbox(bs-0.025, bs+0.025, tf-0.45, tf-0.39, 6.04, 6.72, iron, 19); }
+  }
+  for (const [sa,sb,tf,yb] of [[0,sNP,-0.35,20.42],[sSW,L,-0.35,20.42]]){
+    fbox(sa-0.12, sb+0.12, tf-0.42, tf+0.05, yb+0.88, yb+1.10, sandL, 13, true);
+    fbox(sa, sb, tf-0.18, tf+0.05, yb, yb+0.88, sand, 13);
+    const pm=(sa+sb)/2; fbox(pm-0.85, pm+0.85, tf-0.50, tf-0.36, 6.10, 6.70, gold, 14);
+  }
+  for (const [ps,tf] of [[0.15,-0.35],[sNP-0.15,-0.35],[sNW+0.15,-0.85],[sCP-0.15,-0.85],[sSW+0.15,-0.35],[L-0.15,-0.35]]){
+    fbox(ps-0.34, ps+0.34, tf-0.20, tf+0.05, 0.65, 20.0, sandL, 13);
+  }
+
+  // ---- Windows on North Wing (6 bays) & South Wing (6 bays) ----
+  const drawWingBays=(sa, sb, sideSeed)=>{
+    const wBay=(sb-sa)/6;
+    for (let k=0;k<6;k++){
+      const bs=sa+(k+0.5)*wBay, sd=sideSeed+k*0.17;
+      magWin(bs, 0.0, 0.65, wBay-0.76, 4.70, 'rect', 0, nextShop(), 1);
+      magWin(bs, 0.0, 6.75, wBay-0.88, 3.60, 'seg', 1, sd+0.11, 2);
+      magWin(bs, 0.0, 11.90, wBay-0.88, 3.15, 'seg', 2, sd+0.23, 2);
+      magWin(bs-0.66, 0.0, 16.45, 0.96, 2.70, 'round', 3, sd+0.37, 0);
+      magWin(bs+0.66, 0.0, 16.45, 0.96, 2.70, 'round', 3, sd+0.49, 0);
+      if (k<5){ const ps=sa+(k+1)*wBay; fbox(ps-0.22, ps+0.22, -0.14, 0.02, 0.65, 19.6, sandL, 13); }
+    }
+  };
+  drawWingBays(sNP, sNW, 0.13);
+  drawWingBays(sCP, sSW, 0.59);
+
+  // ---- Windows on North Pavilion (3 bays) & South Pavilion (3 bays) ----
+  const drawPavBays=(sa, sb, sideSeed)=>{
+    const wBay=(sb-sa-0.7)/3, s0=sa+0.35;
+    for (let k=0;k<3;k++){
+      const bs=s0+(k+0.5)*wBay, sd=sideSeed+k*0.19;
+      magWin(bs, -0.35, 0.65, wBay-0.70, 4.70, 'rect', 0, nextShop(), 1);
+      magWin(bs, -0.35, 6.75, wBay-0.76, 3.60, 'seg', 1, sd+0.17, 2);
+      magWin(bs, -0.35, 11.90, wBay-0.76, 3.15, 'seg', 2, sd+0.29, 2);
+      if (k===1){
+        magWin(bs, -0.35, 16.45, wBay-0.70, 2.70, 'seg', 3, sd+0.41, 2);
+        fbox(bs-0.55, bs+0.55, -0.55, -0.35, 19.12, 19.58, gold, 14);
+      } else {
+        magWin(bs-0.62, -0.35, 16.45, 0.92, 2.70, 'round', 3, sd+0.47, 0);
+        magWin(bs+0.62, -0.35, 16.45, 0.92, 2.70, 'round', 3, sd+0.53, 0);
+      }
+      if (k<2){ const ps=s0+(k+1)*wBay; fbox(ps-0.22, ps+0.22, -0.49, -0.33, 0.65, 19.6, sandL, 13); }
+    }
+  };
+  drawPavBays(0.0, sNP, 0.27);
+  drawPavBays(sSW, L, 0.73);
+  // the south end on Vingårdstræde, the store's other street front: three bays in the pavilion's rhythm
+  endFace(true);
+  for (let k=0;k<3;k++){ const a=0.2+(k+0.5)*3.3, sd=0.31+k*0.13;
+    magWin(a, 0, 0.65, 2.5, 4.70, 'rect', 0, nextShop(), 1);
+    magWin(a, 0, 6.75, 2.4, 3.60, 'seg', 1, sd+0.11, 2);
+    magWin(a, 0, 11.90, 2.4, 3.15, 'seg', 2, sd+0.23, 2);
+    magWin(a-0.62, 0, 16.45, 0.92, 2.70, 'round', 3, sd+0.37, 0); magWin(a+0.62, 0, 16.45, 0.92, 2.70, 'round', 3, sd+0.49, 0);
+    if (k<2) FB(a+1.43, a+1.87, -0.14, 0.02, 0.65, 19.6, sandL, 13);
+  }
+  for (const [y0,y1,d] of [[0,0.65,0.14],[5.55,6.0,0.48],[10.95,11.45,0.28],[15.6,16.05,0.26],[19.85,20.42,0.66]]) FB(-0.35, 10.2, -d, 0.05, y0, y1, y0 ? sandL : sandD, 13, y0>0);
+  frontFace();
+
+  // ---- Center Pavilion (3 bays: flanking arches + grand central entrance/balcony/arch/attic/clock) ----
+  {
+    const tf=-0.85, Tc=Tf(sC);
+    for (const [bs, sd] of [[sC-5.5, 0.31], [sC+5.5, 0.67]]){
+      magWin(bs, tf, 0.65, 2.8, 4.70, 'rect', 0, nextShop(), 1);
+      magWin(bs, tf, 6.75, 2.7, 3.60, 'seg', 1, sd+0.13, 2);
+      magWin(bs, tf, 11.90, 2.7, 3.15, 'seg', 2, sd+0.27, 2);
+      magWin(bs, tf, 16.45, 2.7, 2.70, 'seg', 3, sd+0.41, 2);
+      magOculus(bs, tf, 22.95, 0.92, 4, sd+0.55);
+    }
+    for (const ds of [-3.35, 3.35]) fbox(sC+ds-0.32, sC+ds+0.32, tf-0.24, tf+0.05, 0.65, 25.4, sandL, 13);
+    // Ground floor: recessed main entrance + curved brass-ribbed canopy (replaces old B[7083])
+    magWin(sC, tf, 0.2, 5.8, 4.6, 'rect', 0, nextShop(), 3);
+    {
+      const sa=sC-4.1, sb=sC+4.1, cProf=[[0,5.50],[0.75,5.38],[1.5,5.08],[2.25,4.58],[3.0,3.88]];
+      for (let k=0;k+1<cProf.length;k++){
+        const [d0,y0]=cProf[k], [d1,y1]=cProf[k+1];
+        const wn=[nx*(y0-y1), d1-d0, nz*(y0-y1)], nl=Math.hypot(...wn)||1;
+        quad(Tc, [P(sa,tf-d0,y0),P(sb,tf-d0,y0),P(sb,tf-d1,y1),P(sa,tf-d1,y1)], [wn[0]/nl,wn[1]/nl,wn[2]/nl], [122,110,82], 14, 0);
+        quad(Tc, [P(sa,tf-d0,y0-0.08),P(sb,tf-d0,y0-0.08),P(sb,tf-d1,y1-0.08),P(sa,tf-d1,y1-0.08)], [-wn[0]/nl,-wn[1]/nl,-wn[2]/nl], [52,48,42], 19, 0);
+      }
+      for (let k=0;k<=12;k++){ const rs=sa+(sb-sa)*k/12;
+        for (let j=0;j+1<cProf.length;j++){ const [d0,y0]=cProf[j], [d1,y1]=cProf[j+1];
+          quad(Tc, [P(rs-0.045,tf-d0,y0+0.04),P(rs+0.045,tf-d0,y0+0.04),P(rs+0.045,tf-d1,y1+0.04),P(rs-0.045,tf-d1,y1+0.04)], [nx*0.6,0.8,nz*0.6], gold, 14, 0); } }
+      fbox(sa, sb, tf-3.04, tf-2.94, 3.74, 3.92, gold, 14);
+      setCol(ring([XZ(sa,tf),XZ(sb,tf),XZ(sb,tf-3.0),XZ(sa,tf-3.0)]), 5.5);
+    }
+    // 1st floor center bay: clean tall triple glazed opening framed by dark granite piers (matches ref_00 / ref_01)
+    magWin(sC, tf, 6.70, 5.2, 3.75, 'rect', 1, 0.21, 2);
+    for (const ds of [-1.75, 1.75]) fbox(sC+ds-0.16, sC+ds+0.16, tf-0.22, tf, 6.70, 10.50, [48,46,48], 13);
+    { // the store's name across it in two lines, as it has hung there since the 2010s
+      const [lx,lz]=XZ(sC, tf-0.3);
+      letters(Tc, 'MAGASIN', lx, 8.95, lz, nx, nz, 0.82, gold, 14, 0.0);
+      letters(Tc, 'DU NORD', lx, 7.65, lz, nx, nz, 0.82, gold, 14, 0.0);
+    }
+
+    // 2nd floor center bay: projecting wrought-iron balcony on 4 corbels + paired dark columns + loggia
+    fbox(sC-3.1, sC+3.1, tf-1.35, tf+0.05, 11.15, 11.48, sandD, 13, true);
+    for (const ds of [-2.6,-0.9,0.9,2.6]) fbox(sC+ds-0.20, sC+ds+0.20, tf-1.20, tf, 10.30, 11.15, sandD, 13, true);
+    crestRail(sC-3.08, sC+3.08, tf-1.34, tf-0.02, 11.48, 12.26);
+    fbox(sC-0.55, sC+0.55, tf-1.38, tf-1.30, 11.58, 12.16, gold, 14);
+    magWin(sC, tf, 11.65, 4.9, 3.85, 'rect', 2, 0.35, 2);
+    for (const ds of [-2.22, -1.72, 1.72, 2.22]){ const [cx,cz]=XZ(sC+ds, tf-0.34); cyl(Tc, cx, cz, 0.18, G0+11.48, G0+15.55, 10, [46,44,46], 13); }
+    fbox(sC-2.9, sC+2.9, tf-0.55, tf+0.05, 15.55, 16.22, sandL, 13, true);
+    { const [lx,lz]=XZ(sC, tf-0.59); letters(Tc, 'HOTEL DU NORD', lx, 15.75, lz, nx, nz, 0.26, gold, 14, 0.0); }
+
+    // 3rd floor center bay: GRAND semicircular arched window + inner triangular pediment + sculpted keystone
+    magWin(sC, tf, 16.22, 5.1, 3.25, 'round', 3, 0.44, 2);
+    facePoly(Tc, [[-2.0,16.22],[2.0,16.22],[0,17.25]], (ds,dy)=>P(sC+ds, tf-0.24, dy), E, sandL, 13);
+    facePoly(Tc, [[-1.55,16.32],[1.55,16.32],[0,17.00]], (ds,dy)=>P(sC+ds, tf-0.28, dy), E, sand, 13);
+    fbox(sC-0.42, sC+0.42, tf-0.45, tf, 19.22, 19.95, gold, 14);
+
+    // 4th floor Center Pavilion Attic (y=20.42..25.6): balustrade, triplet, clock pediment & 4 corner turrets
+    fbox(sNW-0.1, sCP+0.1, tf-0.55, tf-0.25, 21.15, 21.38, sandL, 13, true);
+    for (let k=0;k<=16;k++){ const bs=sNW+0.35+(sCP-sNW-0.7)*k/16; fbox(bs-0.07, bs+0.07, tf-0.48, tf-0.32, 20.42, 21.16, sandL, 13); }
+    for (const ds of [-1.45, 0, 1.45]) magWin(sC+ds, tf, 21.65, 1.05, 2.65, 'round', 4, 0.61+ds*0.07, 0);
+    fbox(sNW-0.22, sCP+0.22, tf-0.52, tf+0.05, 25.05, 25.65, sandL, 13, true);
+    { const [lx,lz]=XZ(sC, tf-0.3); letters(Tc, 'TH. WESSEL & VETT.', lx, 24.56, lz, nx, nz, 0.3, gold, 14, 0.0); }
+    facePoly(Tc, [[-3.5,25.55],[3.5,25.55],[0,27.95]], (ds,dy)=>P(sC+ds, tf-0.22, dy), E, sandL, 13);
+    facePoly(Tc, [[-2.9,25.65],[2.9,25.65],[0,27.45]], (ds,dy)=>P(sC+ds, tf-0.28, dy), E, sand, 13);
+    quad(Tc, [P(sC-3.6,tf-0.40,25.55),P(sC-3.6,tf+0.2,25.55),P(sC,tf+0.2,28.05),P(sC,tf-0.40,28.05)], [-ux*0.5,0.85,-uz*0.5], sandL, 13, 0);
+    quad(Tc, [P(sC+3.6,tf-0.40,25.55),P(sC+3.6,tf+0.2,25.55),P(sC,tf+0.2,28.05),P(sC,tf-0.40,28.05)], [ux*0.5,0.85,uz*0.5], sandL, 13, 0);
+    { // Warm floodlit clock face (kind 13 so it stays cream at night!) with gold bezel & dark hands
+      const [cx,cz]=XZ(sC, tf-0.30);
+      discK(Tc, cx, G0+26.45, cz, nx, nz, 0.78, gold, 0.04, 14);
+      discK(Tc, cx, G0+26.45, cz, nx, nz, 0.68, cream, 0.08, 13);
+      quad(Tc, [P(sC-0.04,tf-0.40,26.45),P(sC+0.04,tf-0.40,26.45),P(sC+0.04,tf-0.40,26.95),P(sC-0.04,tf-0.40,26.95)], E, iron, 19, 0);
+      quad(Tc, [P(sC,tf-0.40,26.41),P(sC+0.42,tf-0.40,26.41),P(sC+0.42,tf-0.40,26.49),P(sC,tf-0.40,26.49)], E, iron, 19, 0);
+    }
+    fbox(sNW, sC-3.4, tf-0.20, tf+0.30, 25.65, 26.35, sandL, 13);
+    fbox(sC+3.4, sCP, tf-0.20, tf+0.30, 25.65, 26.35, sandL, 13);
+    // 4 tall corner turret finials with flared bell/urn caps (measured to 29.5 m)
+    for (const fs of [sNW+0.35, sCP-0.35]) for (const ft of [tf+0.30, 10.1]){
+      const [cx,cz]=XZ(fs, ft);
+      box(Tc, cx, cz, ang, 0.62, 0.62, G0+25.5, G0+26.6, sandL, 13);
+      lathe(Tc, cx, cz, [[0.46,G0+26.6],[0.34,G0+27.0],[0.32,G0+28.7],[0.48,G0+29.05],[0.42,G0+29.35],[0.18,G0+29.65]], 10, slateL, 12);
+    }
+  }
+
+  // ==================== 2. WING MANSARD ROOFS, CURVED TWIN DORMERS & OPENWORK GOLD SIGN ====================
+  const drawMansard=(sa, sb, seedBase)=>{
+    const T=Tf((sa+sb)/2), tTop=2.4, y0=20.35, y1=23.95;
+    quad(T, [P(sa,0,y0),P(sb,0,y0),P(sb,tTop,y1),P(sa,tTop,y1)], [nx*0.83,0.55,nz*0.83], slate, 12, 0);
+    quad(T, [P(sa,tTop,y1),P(sb,tTop,y1),P(sb,10.2,y1),P(sa,10.2,y1)], [0,1,0], slateD, 12, 0);
+    fbox(sa, sb, tTop-0.12, tTop+0.22, y1-0.08, y1+0.16, slateL, 12);
+    // 6 pairs of individual arched-hood zinc dormers + urn finials between bays
+    const wBay=(sb-sa)/6;
+    for (let k=0;k<6;k++){
+      const bs=sa+(k+0.5)*wBay;
+      for (const ds of [-0.56, 0.56]){
+        const dsx=bs+ds, T2=Tf(dsx), rH=0.52, ys=y0+2.10;
+        // curved zinc dormer hood extruded back into the mansard slope
+        fbox(dsx-rH, dsx+rH, 0.45, 2.25, y0+0.30, ys, slateL, 12);
+        for (let a=0;a<6;a++){
+          const a0=a/6*Math.PI, a1=(a+1)/6*Math.PI, c0=Math.cos(a0)*rH, s0=Math.sin(a0)*rH, c1=Math.cos(a1)*rH, s1=Math.sin(a1)*rH;
+          const am=(a0+a1)/2;
+          quad(T2, [P(dsx+c0,0.45,ys+s0),P(dsx+c1,0.45,ys+s1),P(dsx+c1,2.25,ys+s1),P(dsx+c0,2.25,ys+s0)], [ux*Math.cos(am),Math.sin(am),uz*Math.cos(am)], slateL, 12, 0);
+        }
+        facePoly(T2, archPts(0.48, y0+0.36, 2.26, 'round'), (u,y)=>P(dsx+u, 0.41, y), E, slateL, 12);
+        const gp=archPts(0.39, y0+0.44, 2.08, 'round');
+        glassFan(T2, 0, y0+0.44, y0+2.52, gp, dsx, 0.43, 0.08, 4, seedBase+k*0.17+ds*0.1);
+      }
+      if (k<5){ const [ux2,uz2]=XZ(sa+(k+1)*wBay, 0.28); cyl(T, ux2, uz2, 0.22, G0+y0, G0+y0+1.05, 8, bronze, 14); ball(T, ux2, G0+y0+1.22, uz2, 0.25, bronze, 14, 6); }
+    }
+    // Openwork gilded "MAGASIN DU NORD" rooftop lettering on thin rails (reads left-to-right from Kongens Nytorv: south->north)
+    fbox(sa+0.8, sb-0.8, tTop-0.06, tTop, y1+0.18, y1+0.25, iron, 19);
+    fbox(sa+0.8, sb-0.8, tTop-0.06, tTop, y1+1.18, y1+1.25, gold, 14);
+    // Compact stroke font (x in -1..1 left-to-right, y in 0..1 bottom-to-top)
+    const FONT={
+      M:[[-1,0,-1,1],[-1,1,0,0.35],[0,0.35,1,1],[1,1,1,0]], A:[[-1,0,0,1],[0,1,1,0],[-0.55,0.36,0.55,0.36]],
+      G:[[0.9,0.85,-0.5,1],[-0.5,1,-1,0.5],[-1,0.5,-0.5,0],[-0.5,0,0.9,0],[0.9,0,0.9,0.48],[0.1,0.48,0.9,0.48]],
+      S:[[0.9,0.85,-0.6,1],[-0.6,1,-0.9,0.65],[-0.9,0.65,0.9,0.35],[0.9,0.35,0.6,0],[0.6,0,-0.9,0.15]],
+      I:[[0,0,0,1]], N:[[-0.85,0,-0.85,1],[-0.85,1,0.85,0],[0.85,0,0.85,1]],
+      D:[[-0.85,0,-0.85,1],[-0.85,1,0.4,0.95],[0.4,0.95,0.9,0.5],[0.9,0.5,0.4,0.05],[0.4,0.05,-0.85,0]],
+      U:[[-0.85,1,-0.85,0.2],[-0.85,0.2,0,0],[0,0,0.85,0.2],[0.85,0.2,0.85,1]],
+      O:[[-0.85,0.2,-0.85,0.8],[-0.85,0.8,0,1],[0,1,0.85,0.8],[0.85,0.8,0.85,0.2],[0.85,0.2,0,0],[0,0,-0.85,0.2]],
+      R:[[-0.85,0,-0.85,1],[-0.85,1,0.55,1],[0.55,1,0.85,0.72],[0.85,0.72,0.55,0.48],[0.55,0.48,-0.85,0.48],[0.05,0.48,0.88,0]],
+    };
+    const txt='MAGASIN DU NORD', span=sb-sa-2.2, step=span/txt.length, hw=step*0.33, yL0=y1+0.27, hL=0.88, st=0.055;
+    for (let i=0;i<txt.length;i++){
+      const segs=FONT[txt[i]]; if (!segs) continue;
+      // left-to-right seen from Kongens Nytorv runs south (sb) toward north (sa)
+      const ls=sb-1.1-(i+0.5)*step, Ts=Tf(ls);
+      for (const [ax,ay,bx,by] of segs){
+        const sa0=ls-ax*hw, ya0=yL0+ay*hL, sb0=ls-bx*hw, yb0=yL0+by*hL;
+        const ds=sb0-sa0, dy=yb0-ya0, dl=Math.hypot(ds,dy)||1, ps=-dy/dl*st, py=ds/dl*st;
+        quad(Ts, [P(sa0-ps,tTop-0.06,ya0-py),P(sa0+ps,tTop-0.06,ya0+py),P(sb0+ps,tTop-0.06,yb0+py),P(sb0-ps,tTop-0.06,yb0-py)], E, gold, 14, 0);
+        quad(Ts, [P(sa0-ps,tTop-0.03,ya0-py),P(sa0+ps,tTop-0.03,ya0+py),P(sb0+ps,tTop-0.03,yb0+py),P(sb0-ps,tTop-0.03,yb0-py)], W, gold, 14, 0);
+      }
+    }
+  };
+  drawMansard(sNP, sNW, 0.22);
+  drawMansard(sCP, sSW, 0.68);
+
+  // ==================== 3. CENTRAL BELL DOME, SCULPTURE, OPEN BELVEDERE LANTERN & SPIRE (45 m) ====================
+  {
+    const Tc=Tf(sC), tC=5.1;
+    const dProf=[[7.4,5.4,25.5],[7.25,5.25,27.0],[6.75,4.90,28.8],[6.00,4.35,30.6],[5.05,3.70,32.2],[3.95,2.95,33.6],[3.05,2.35,34.7],[2.85,2.20,35.0]];
+    const ring4=(hs, ht, y)=>[P(sC-hs,tC-ht,y), P(sC+hs,tC-ht,y), P(sC+hs,tC+ht,y), P(sC-hs,tC+ht,y)];
+    const norms4=[E, Sdir, W, Ndir];
+    for (let k=0;k+1<dProf.length;k++){
+      const [hs0,ht0,y0]=dProf[k], [hs1,ht1,y1]=dProf[k+1], A=ring4(hs0,ht0,y0), B=ring4(hs1,ht1,y1);
+      for (let e=0;e<4;e++){
+        const f=(e+1)%4, en=norms4[e], dy=y1-y0, dh=e%2 ? hs0-hs1 : ht0-ht1;
+        quad(Tc, [A[e],A[f],B[f],B[e]], [en[0]*dy, dh, en[2]*dy], e===0 ? slate : shade(slate,0.92), 12, 0);
+        // bold raised corner hip ribs
+        const ra=A[e], rb=B[e], ribW=0.22;
+        const rn=[(en[0]+norms4[(e+3)%4][0])*0.7, 0.5, (en[2]+norms4[(e+3)%4][2])*0.7];
+        quad(Tc, [[ra[0]-ux*ribW,ra[1],ra[2]-uz*ribW],[ra[0]+ux*ribW,ra[1],ra[2]+uz*ribW],[rb[0]+ux*ribW,rb[1],rb[2]+uz*ribW],[rb[0]-ux*ribW,rb[1],rb[2]-uz*ribW]], rn, slateL, 12, 0);
+      }
+    }
+    // Flat dome crown platform (35.0 m) + OPEN wrought-iron cresting gallery
+    quad(Tc, ring4(2.85,2.20,35.0), [0,1,0], slateD, 12, 0);
+    crestRail(sC-2.85, sC+2.85, tC-2.20, tC+2.20, 35.0, 35.95);
+    // Front bronze sculptural group + vertical oval gilded coat-of-arms perched ON the dome front (y=27.2..30.6)
+    {
+      const [ex,ez]=XZ(sC, -0.25);
+      discK(Tc, ex, G0+29.05, ez, nx, nz, 0.85, bronze, 0.04, 14, 0.78, 1.08);
+      discK(Tc, ex, G0+29.05, ez, nx, nz, 0.68, gold, 0.09, 14, 0.72, 1.02);
+      ball(Tc, ex, G0+30.05, ez, 0.34, bronze, 14, 6);
+      // a bronze limb, body or fold of drapery: a six-sided frustum from a (radius ra) to b (radius rb)
+      const tube=(a, b, ra, rb)=>{
+        const d=[b[0]-a[0], b[1]-a[1], b[2]-a[2]], l=Math.hypot(...d), w=d.map(v=>v/l);
+        const h=Math.abs(w[1])<0.9 ? [0,1,0] : [1,0,0], p=[w[1]*h[2]-w[2]*h[1], w[2]*h[0]-w[0]*h[2], w[0]*h[1]-w[1]*h[0]], pl=Math.hypot(...p);
+        const e1=p.map(v=>v/pl), e2=[w[1]*e1[2]-w[2]*e1[1], w[2]*e1[0]-w[0]*e1[2], w[0]*e1[1]-w[1]*e1[0]];
+        const R=(c, r, k)=>{ const an=k/6*Math.PI*2, cs=Math.cos(an), sn=Math.sin(an); return [c[0]+(e1[0]*cs+e2[0]*sn)*r, c[1]+(e1[1]*cs+e2[1]*sn)*r, c[2]+(e1[2]*cs+e2[2]*sn)*r]; };
+        for (let k=0;k<6;k++){ const am=(k+0.5)/6*Math.PI*2, o=[0,1,2].map(i=>e1[i]*Math.cos(am)+e2[i]*Math.sin(am));
+          quad(Tc, [R(a,ra,k),R(a,ra,k+1),R(b,rb,k+1),R(b,rb,k)], o, bronze, 21, 0); }
+      };
+      const Q=(ds,t,y)=>P(sC+ds, t, y);
+      for (const sd of [-1, 1]){
+        // a draped allegorical figure seated on the dome's foot either side of the arms, one hand raised to them and
+        // the legs hanging over the cornice, as in photographs from the square (modelled by eye)
+        const hip=Q(sd*1.5,-0.05,27.75), knee=Q(sd*2.3,-0.65,27.7), foot=Q(sd*2.5,-0.9,26.75), sh=Q(sd*1.25,0.05,29.0), hd=Q(sd*1.12,0.02,29.42);
+        tube(hip, Q(sd*1.38,0.0,28.4), 0.42, 0.36); tube(Q(sd*1.38,0.0,28.4), sh, 0.36, 0.27);
+        ball(Tc, hd[0], hd[1], hd[2], 0.22, bronze, 21, 7);
+        tube(hip, knee, 0.27, 0.2); tube(knee, foot, 0.19, 0.14);
+        tube(Q(sd*1.6,-0.1,27.65), Q(sd*2.4,-0.8,27.0), 0.36, 0.2);            // the drapery falling over the knees
+        tube(Q(sd*1.45,0.0,27.6), Q(sd*2.0,-0.3,27.35), 0.38, 0.3);             // and over the lap
+        tube(sh, Q(sd*0.95,-0.12,29.3), 0.13, 0.11); tube(Q(sd*0.95,-0.12,29.3), Q(sd*0.7,-0.22,29.6), 0.11, 0.09);  // the arm raised to the arms
+        tube(sh, Q(sd*1.7,-0.3,28.45), 0.13, 0.1); tube(Q(sd*1.7,-0.3,28.45), Q(sd*2.0,-0.55,28.0), 0.1, 0.09);     // the other resting on the knee
+        // a putto lying at the dome's corner below
+        const ph=Q(sd*3.85,0.35,27.85); tube(Q(sd*2.95,0.25,27.45), Q(sd*3.65,0.35,27.65), 0.26, 0.22); ball(Tc, ph[0], ph[1], ph[2], 0.19, bronze, 21, 6);
+      }
+    }
+    // Round lucarne dormers on dome shoulders & N/S faces
+    for (const ds of [-4.2, 4.2]){
+      const [lx,lz]=XZ(sC+ds, 0.42);
+      discK(Tc, lx, G0+29.3, lz, nx, nz, 0.75, slateL, 0.06, 12);
+      discK(Tc, lx, G0+29.3, lz, nx, nz, 0.50, pane, 0.12, 19);
+    }
+    for (const sd of [-1, 1]){
+      const [lx,lz]=XZ(sC+sd*6.45, tC);
+      discK(Tc, lx, G0+29.4, lz, ux*sd, uz*sd, 0.95, slateL, 0.06, 12);
+      discK(Tc, lx, G0+29.4, lz, ux*sd, uz*sd, 0.66, pane, 0.12, 19);
+    }
+    // Tall ornate OPEN-ARCHED Belvedere Lantern (35.0..40.0 m) + cupola turret (40.0..43.0) + needle spire (45.2 m)
+    const lhs=1.80, lht=1.65;
+    fbox(sC-lhs-0.16, sC+lhs+0.16, tC-lht-0.16, tC+lht+0.16, 35.0, 35.65, slateL, 14);
+    // 4 molded corner piers (open sky passes through the middle of the arches!)
+    for (const sx of [-1,1]) for (const tx of [-1,1]){
+      fbox(sC+sx*(lhs-0.36)-0.36, sC+sx*(lhs-0.36)+0.36, tC+tx*(lht-0.36)-0.36, tC+tx*(lht-0.36)+0.36, 35.65, 39.25, slateL, 14);
+    }
+    // Arched spandrel lintels + small pediments on all 4 lantern faces
+    fbox(sC-lhs, sC+lhs, tC-lht, tC-lht+0.35, 38.45, 39.25, slateL, 14);
+    fbox(sC-lhs, sC+lhs, tC+lht-0.35, tC+lht, 38.45, 39.25, slateL, 14);
+    fbox(sC-lhs, sC-lhs+0.35, tC-lht, tC+lht, 38.45, 39.25, slateL, 14);
+    fbox(sC+lhs-0.35, sC+lhs, tC-lht, tC+lht, 38.45, 39.25, slateL, 14);
+    fbox(sC-lhs-0.22, sC+lhs+0.22, tC-lht-0.22, tC+lht+0.22, 39.25, 39.80, slateL, 14, true);
+    // Small triangular lantern gables on E/W/N/S
+    facePoly(Tc, [[-1.3,39.8],[1.3,39.8],[0,40.85]], (ds,dy)=>P(sC+ds, tC-lht-0.08, dy), E, slateL, 14);
+    facePoly(Tc, [[-1.3,39.8],[1.3,39.8],[0,40.85]], (ds,dy)=>P(sC+ds, tC+lht+0.08, dy), W, slateL, 14);
+    const [lcx,lcz]=XZ(sC, tC);
+    // Curved bell cap -> upper turret -> sharp tall concave spire -> gold finial & cross (45.2 m)
+    lathe(Tc, lcx, lcz, [[2.15,G0+39.80],[1.75,G0+40.35],[1.22,G0+40.95],[1.05,G0+41.25]], 4, slate, 12, ang+Math.PI/4);
+    box(Tc, lcx, lcz, ang, 0.82, 0.82, G0+41.25, G0+42.75, slateL, 12);
+    box(Tc, lcx, lcz, ang, 0.94, 0.94, G0+42.65, G0+42.90, slateL, 12);
+    lathe(Tc, lcx, lcz, [[0.98,G0+42.90],[0.54,G0+43.95],[0.20,G0+45.05],[0.06,G0+46.05]], 4, slate, 12, ang+Math.PI/4);
+    cyl(Tc, lcx, lcz, 0.045, G0+45.8, G0+47.2, 6, gold, 14);
+    ball(Tc, lcx, G0+46.25, lcz, 0.14, gold, 14, 6);
+    solid(lcx, lcz, 6.2, G0+35.0);
+    solid(lcx, lcz, 2.2, G0+46.2);
+  }
+
+  // ==================== 4. NORTH & SOUTH CORNER PAVILION ROOFS & FLAGPOLES ====================
+  const drawPavRoof=(sMid, tMid, hs0, ht0, yTop, flagH)=>{
+    const Tp=Tf(sMid), y0=21.4;
+    const prof=[[hs0,ht0,y0],[hs0*0.84,ht0*0.84,y0+(yTop-y0)*0.24],[hs0*0.64,ht0*0.64,y0+(yTop-y0)*0.58],[hs0*0.48,ht0*0.48,yTop]];
+    const r4=(hs,ht,y)=>[P(sMid-hs,tMid-ht,y), P(sMid+hs,tMid-ht,y), P(sMid+hs,tMid+ht,y), P(sMid-hs,tMid+ht,y)];
+    const norms=[E, Sdir, W, Ndir];
+    for (let k=0;k+1<prof.length;k++){
+      const [a0,b0,ya]=prof[k], [a1,b1,yb]=prof[k+1], A=r4(a0,b0,ya), B=r4(a1,b1,yb);
+      for (let e=0;e<4;e++){
+        const f=(e+1)%4, en=norms[e];
+        quad(Tp, [A[e],A[f],B[f],B[e]], [en[0]*(yb-ya), e%2 ? a0-a1 : b0-b1, en[2]*(yb-ya)], slate, 12, 0);
+        // raised corner ribs on all 4 hips
+        const ra=A[e], rb=B[e], ribW=0.14;
+        const rn=[(en[0]+norms[(e+3)%4][0])*0.7, 0.5, (en[2]+norms[(e+3)%4][2])*0.7];
+        quad(Tp, [[ra[0]-ux*ribW,ra[1],ra[2]-uz*ribW],[ra[0]+ux*ribW,ra[1],ra[2]+uz*ribW],[rb[0]+ux*ribW,rb[1],rb[2]+uz*ribW],[rb[0]-ux*ribW,rb[1],rb[2]-uz*ribW]], rn, slateL, 12, 0);
+      }
+    }
+    const [at,bt]=prof[prof.length-1];
+    quad(Tp, r4(at,bt,yTop), [0,1,0], slateD, 12, 0);
+    fbox(sMid-at-0.14, sMid+at+0.14, tMid-bt-0.14, tMid+bt+0.14, yTop-0.12, yTop+0.16, slateL, 12);
+    // Open wrought-iron cresting railing around the pavilion plateau
+    crestRail(sMid-at, sMid+at, tMid-bt, tMid+bt, yTop+0.16, yTop+1.05);
+    // Central bull's-eye dormer (oeil-de-boeuf) in scrolled pediment + flanking oval dormers & corner statues
+    fbox(sMid-1.35, sMid+1.35, tMid-ht0-0.08, tMid-ht0+1.5, y0+0.1, y0+2.50, slateL, 12);
+    facePoly(Tp, [[-1.5,y0+2.45],[1.5,y0+2.45],[0,y0+3.35]], (ds,dy)=>P(sMid+ds, tMid-ht0-0.10, dy), E, slateL, 12);
+    magOculus(sMid, tMid-ht0-0.06, y0+1.40, 0.88, 4, 0.41, slateL);
+    for (const sd of [-1, 1]){
+      const [ox,oz]=XZ(sMid+sd*2.8, tMid-ht0+0.05);
+      discK(Tp, ox, G0+y0+1.15, oz, nx, nz, 0.58, slateL, 0.08, 12, 1.15, 0.85);
+      discK(Tp, ox, G0+y0+1.15, oz, nx, nz, 0.36, pane, 0.14, 19, 1.15, 0.85);
+      const [cx,cz]=XZ(sMid+sd*(hs0-0.2), tMid-ht0-0.12);
+      box(Tp, cx, cz, ang, 0.44, 0.44, G0+y0, G0+y0+1.35, sandL, 13);
+      ball(Tp, cx, G0+y0+1.70, cz, 0.38, bronze, 14, 6);
+    }
+    const [fx,fz]=XZ(sMid, tMid);
+    cyl(Tp, fx, fz, 0.08, G0+yTop, G0+flagH, 6, cream, 19);
+    quad(Tp, [P(sMid,tMid,flagH-1.5),P(sMid+2.2,tMid-0.4,flagH-1.2),P(sMid+2.2,tMid-0.4,flagH-0.25),P(sMid,tMid,flagH-0.2)], E, [118,28,44], 19, 0);
+    quad(Tp, [P(sMid,tMid,flagH-1.5),P(sMid+2.2,tMid-0.4,flagH-1.2),P(sMid+2.2,tMid-0.4,flagH-0.25),P(sMid,tMid,flagH-0.2)], W, [118,28,44], 19, 0);
+    solid(fx, fz, hs0*0.82, G0+yTop);
+  };
+  drawPavRoof(5.4, 4.4, 5.15, 4.5, 29.6, 38.4);
+  drawPavRoof(72.6, 4.7, 5.2, 4.7, 29.9, 39.2);
+
+  // ==================== 5. THE REST OF THE BLOCK, BACK TO BREMERHOLM ====================
+  // Each part stands from the street to its roof, outlined and heighted from the 0.4 m laser scan, using the shared
+  // capLean / blockPrism / ridgeRoof helpers above.
+  setCol(ring([XZ(0,0), XZ(L,0), XZ(L,10.2), XZ(0,10.2)]), 24.0);
+  const brown=[92,76,64], grey=[124,120,114], greyD=[96,96,100], creamW=[214,204,184], plaster=[222,202,166];
+
+  // 5a. Lille Kongensgade: a dark storefront wall of four storeys, a set-back storey, then a long glazed slope up to
+  // 28 m (the scan's profile across it: 14 m at the street, 22 m three metres in, 28 m ten metres in). Its east end
+  // stands above Kongens Nytorv 15 and carries the MAGASIN DU NORD sign seen from the square.
+  {
+    const P0=[1.8,71.9], U=[0.9318,-0.3628], V=[0.3628,0.9318], W=(u,v)=>[P0[0]+U[0]*u+V[0]*v, P0[1]+U[1]*u+V[1]*v];
+    const R4=(u0,u1,v0,v1)=>[W(u0,v0),W(u1,v0),W(u1,v1),W(u0,v1)], u1=50.2;
+    prism(R4(0,u1,0,16), 14.5, brown, 2, 3.6);
+    prism(R4(1.5,u1,3,16), 21.5, [112,104,96], 2, 3.6);
+    prism(R4(1.5,u1,10.5,16), 28.3, [104,98,92], 2, 3.6);
+    const T=Tfor(...W(25,8)), Y=(p,y)=>[p[0], G0+y, p[1]];
+    quad(T, [Y(W(1.5,3),21.5),Y(W(u1,3),21.5),Y(W(u1,10.5),28.3),Y(W(1.5,10.5),28.3)], [0,1,0], [70,80,88], 12, 0);   // the glazed slope
+    for (let k=0;k<16;k++){ const u=1.5+(u1-1.5)*(k+0.5)/16, a=W(u-0.07,3), b=W(u+0.07,3), c=W(u+0.07,10.5), d=W(u-0.07,10.5);
+      quad(T, [Y(a,21.56),Y(b,21.56),Y(c,28.36),Y(d,28.36)], [0,1,0], [150,150,146], 19, 0); }               // its glazing bars
+    for (const u of [1.5, u1]) quad(T, [Y(W(u,3),21.5),Y(W(u,10.5),21.5),Y(W(u,10.5),28.3),Y(W(u,10.5),28.3)], [u>2 ? U[0] : -U[0],0,u>2 ? U[1] : -U[1]], [104,98,92], 19, 0);
+    setCol(ring(R4(1.5,u1,3,10.5)), 28.3);
+    prism(R4(4.5,11,1.8,10), 27.5, [118,112,104], 2, 3.6);   // the stair tower at its west end
+    // the sign on posts above the east end, gilt letters on black, facing the square
+    const sv0=5.5, sv1=15.5, [bx,bz]=W(u1-0.4,(sv0+sv1)/2), Ts=Tfor(bx,bz), sa=Math.atan2(V[1],V[0]);
+    box(Ts, bx, bz, sa, (sv1-sv0)/2, 0.12, G0+29.0, G0+30.4, [24,22,22], 19);
+    for (const v of [sv0+0.6, sv1-0.6]){ const [px,pz]=W(u1-0.4,v); box(Ts, px, pz, sa, 0.08, 0.08, G0+(v<10.5 ? 21.5+6.8*(v-3)/7.5 : 28.3), G0+29.0, [40,40,42], 19); }
+    letters(Ts, 'MAGASIN DU NORD', bx+U[0]*0.13, 29.3, bz+U[1]*0.13, U[0], U[1], 0.8, gold, 14, 0.0);
+    setCol(ring(R4(u1-0.6,u1-0.2,sv0,sv1)), 30.4);
+  }
+
+  // 5b. Bremerholm's corner block: a 14 m storefront wall, then roofs stepping in to 17.5 m and 21 m bands and the main
+  // flat roof at 24 m (two thirds of the block's roof area), all measured from the scan
+  prism([[-51.3,93.5],[1.8,71.9],[7.6,86.8],[9,88],[5.5,118.3],[-35.6,132.0]], 14.4, [118,112,106], 2, 3.6);
+  prism([[-46.74,95.42],[2.34,75.44],[3.5,78.8],[-36.5,95.1],[-27.5,129],[-32.8,129.7]], 17.5, [112,106,100], 2, 3.6);
+  prism([[-38.46,94.28],[2.93,77.41],[3.5,78.8],[-36.5,95.1],[-27.5,129],[-28.9,129.57]], 21.3, [112,106,100], 2, 3.6);
+  prism([[-36.5,95.1],[3.5,78.8],[8.5,80.5],[9,88],[11.5,112],[6,116.5],[-27.5,129]], 24.3, [108,104,100], 2, 3.6, 0.35);
+  prism([[9,86],[14.5,83.6],[21.5,111.2],[5.5,118.3]], 21.6, grey, 2, 3.6);
+
+  // 5c. the high block in the middle (31.8 m) and the lower ones around the courtyards behind the front
+  prism([[14.5,83.6],[40.8,76.4],[42.6,99.6],[44.6,101.2],[40.2,108],[24.6,113.4],[21.5,112.8]], 31.3, greyD, 2, 3.4, 0.5);
+  prism([[20.8,113.6],[28.6,111.8],[28.8,119.0],[21.6,119.5]], 28.3, grey, 2, 3.6, 0.3);
+  prism([[28.6,112.8],[37.5,110.6],[37.4,121.7],[27.2,120.3]], 18.0, grey, 2, 3.6);
+  prism([[37.5,106.8],[45.6,104.8],[45.7,119],[41.1,119.4],[41.2,120.6],[37.4,121.7]], 26.5, grey, 2, 3.6, 0.3);
+  prism([[44.5,100.8],[55,100.5],[55.5,107.8],[46,108.8],[45.6,104.8]], 27.6, grey, 2, 3.6);
+
+  // 5d. the 24 m roof behind the front's north half, with its glass pyramid (11.6 m square, apex 28.3 m), whose centre
+  // the scan puts at (56.5, 85.2)
+  prism([[54.4,68.6],[64.6,64.8],[68.6,107.8],[68.9,112.5],[64,112.5],[64,107.8],[55.5,107.8],[55,100.5],[44.6,101.2],[42.6,99.6],[40.6,73.9]], 24.0, sandW, 1, 3.8, 0.45);
+  {
+    const sx=56.5, sz=85.2, Ts=Tfor(sx,sz), ca=Math.cos(ang), sa=Math.sin(ang), hs=5.8;
+    const Q=(u,v,y)=>[sx+u*ca-v*sa, G0+y, sz+u*sa+v*ca];
+    box(Ts, sx, sz, ang, hs+0.15, hs+0.15, G0+24.4, G0+25.0, [84,88,92], 19);
+    const C=[Q(-hs,-hs,25.0),Q(hs,-hs,25.0),Q(hs,hs,25.0),Q(-hs,hs,25.0)], top=Q(0,0,28.3);
+    for (let e=0;e<4;e++){
+      const f=(e+1)%4;
+      quad(Ts, [C[e],C[f],top,top], [0,1,0], [82,100,116], 12, 0);
+      quad(Ts, [[C[e][0]-0.09,C[e][1]+0.03,C[e][2]-0.09],[C[e][0]+0.09,C[e][1]+0.03,C[e][2]+0.09],[top[0]+0.06,top[1]+0.04,top[2]+0.06],[top[0]-0.06,top[1]+0.04,top[2]-0.06]], [0,1,0], [200,204,208], 19, 0);
+    }
+    solid(sx, sz, 6.0, G0+28.3);
+  }
+
+  // 5e. the green roof terrace (10.8 m) behind the front's south half, and its quarter-round glass house
+  prism([[45.7,119],[46,108.8],[55.5,107.8],[68.6,107.8],[70.2,131],[47.5,133.2],[47,134.8]], 10.8, sandW, 1, 3.6);
+  prism([[65.5,121],[69.9,121],[70.2,131],[66,131]], 20.5, sandW, 1, 3.6);
+  {
+    const cx=64, cz=110.5, Tc=Tfor(cx,cz), rIn=4.5, rOut=11, N=10, yIn=14.0, yOut=11.3;
+    for (let k=0;k<N;k++){
+      const a0=Math.PI/2 + k/N*(Math.PI/2), a1=Math.PI/2 + (k+1)/N*(Math.PI/2), am=(a0+a1)/2;
+      const A=[cx+Math.cos(a0)*rOut, G0+yOut, cz+Math.sin(a0)*rOut], B=[cx+Math.cos(a1)*rOut, G0+yOut, cz+Math.sin(a1)*rOut];
+      const C=[cx+Math.cos(a1)*rIn, G0+yIn, cz+Math.sin(a1)*rIn], D=[cx+Math.cos(a0)*rIn, G0+yIn, cz+Math.sin(a0)*rIn];
+      quad(Tc, [A,B,C,D], [Math.cos(am)*0.4, 0.9, Math.sin(am)*0.4], [86,104,118], 12, 0);
+      quad(Tc, [[A[0],G0+10.8,A[2]],[B[0],G0+10.8,B[2]],B,A], [Math.cos(am), 0, Math.sin(am)], [62,74,82], 12, 0);
+      const dx=-Math.sin(a0)*0.07, dz=Math.cos(a0)*0.07;
+      quad(Tc, [[A[0]-dx,A[1]+0.05,A[2]-dz],[A[0]+dx,A[1]+0.05,A[2]+dz],[D[0]+dx,D[1]+0.05,D[2]+dz],[D[0]-dx,D[1]+0.05,D[2]-dz]], [0,1,0], [214,218,220], 19, 0);
+    }
+    solid(cx-4, cz+4, 6.0, G0+14.0);
+  }
+
+  // 5f. Vingårdstræde: the store's creamW south wing (19.5 m, then 21 m with a slate brow and dormers to the street), and
+  // west of it the old red-roofed house round the second courtyard, its tiled slope rising from 14.5 m to 19.6 m
+  prism([[30.6,140.4],[39.5,138.5],[41.7,135.9],[47,134.8],[47,146.82],[30.5,150.32]], 19.5, creamW, 1, 3.7);
+  {
+    const st=[[47,146.82],[71.5,141.6]], inn=[-0.42,-1.96], Tk=Tfor(59,140);
+    const pts=[[47,134.8],[47.5,133.2],[66,131.5],[69.8,131],[71.5+inn[0],141.6+inn[1]],[47+inn[0],146.82+inn[1]]];
+    prism(pts, 21, creamW, 1, 3.7);
+    prism([[47,146.82],[71.5,141.6],[71.5+inn[0],141.6+inn[1]],[47+inn[0],146.82+inn[1]]], 18.6, creamW, 1, 3.7);
+    const Y=(p,y)=>[p[0], G0+y, p[1]];
+    quad(Tk, [Y(st[0],18.6),Y(st[1],18.6),Y([st[1][0]+inn[0],st[1][1]+inn[1]],21),Y([st[0][0]+inn[0],st[0][1]+inn[1]],21)], [0,1,0], slate, 12, 0);
+    for (let k=0;k<7;k++){ const f=(k+0.5)/7, x=st[0][0]+(st[1][0]-st[0][0])*f+inn[0]*0.45, z=st[0][1]+(st[1][1]-st[0][1])*f+inn[1]*0.45;
+      box(Tk, x, z, Math.atan2(st[1][1]-st[0][1], st[1][0]-st[0][0]), 0.65, 0.75, G0+18.6, G0+20.6, slateL, 12);
+      opening(Tk, x+0.208*0.76, G0+18.9, z+0.978*0.76, 0.208, 0.978, 0.8, 1.3, false, null, [30,32,34]); }
+    setCol(ring([[47,146.82],[71.5,141.6],[71.5+inn[0],141.6+inn[1]],[47+inn[0],146.82+inn[1]]]), 21);
+  }
+  {
+    const A=[21.4,119.5], B=[27.2,120.3], C=[30.6,140.4], D=[24.9,141.3], Tr=Tfor(26,130), Y=(p,y)=>[p[0], G0+y, p[1]];
+    prism([A,B,C,D], 14.5, plaster, 1, 3.4);
+    prism([B,[37.4,121.7],[39.5,138.5],C], 19.6, plaster, 1, 3.6);
+    quad(Tr, [Y(A,14.5),Y(D,14.5),Y(C,19.6),Y(B,19.6)], [-1,0.5,0], redTile, 10, 0.3);
+    quad(Tr, [Y(A,14.5),Y(B,14.5),Y(B,19.6),Y(B,19.6)], [0,0,-1], plaster, 19, 0);
+    quad(Tr, [Y(D,14.5),Y(C,14.5),Y(C,19.6),Y(C,19.6)], [0,0,1], plaster, 19, 0);
+    for (const f of [0.22, 0.47, 0.72]){   // three dormers in the tiled slope
+      const ex=A[0]+(D[0]-A[0])*f, ez=A[1]+(D[1]-A[1])*f, dx=ex+2.3, dz=ez-0.3, a=Math.atan2(D[1]-A[1], D[0]-A[0]);
+      box(Tr, dx, dz, a, 0.75, 0.9, G0+15.4, G0+17.4, plaster, 19);
+      ridgeRoof([dx-0.95,dz-0.85],[dx+0.95,dz-0.85],[dx+0.95,dz+0.85],[dx-0.95,dz+0.85], 17.4, 18.0, redTile, 10, 0, 0, plaster);
+      opening(Tr, dx-0.92, G0+15.6, dz, -1, 0.05, 0.75, 1.2, false, null, [30,30,32]);
+    }
+    setCol(ring([A,B,C,D]), 19.6);
+    // its wing on Vingårdstræde, gabled at the store's end and hipped at the west
+    const a=[14.1,142.7], b=[33,139.9], c=[33,149.79], d=[15.1,153.6];
+    prism([a,b,c,d], 12.8, plaster, 1, 3.1);
+    ridgeRoof(a, b, c, d, 12.8, 18.3, redTile, 10, 4.5, 0, plaster);
+  }
+
+  // 5g. Bremerholm's south block (18.3 m) under its pale hipped skylight (to 22 m)
+  prism([[-35.6,132.0],[5.5,118.3],[14.1,142.7],[14.2,150.8],[9,152.6],[9.8,155.2],[-20.2,164.5],[-23,163.1]], 18.3, [96,82,72], 2, 3.6, 0.5);
+  ridgeRoof([-26.5,137.8],[-0.5,128.3],[6,148.5],[-19.3,158.3], 18.8, 22.0, [192,198,204], 12, 7.5, 3.5, [192,198,204]);
+}
+// Hotel d'Angleterre (Vilhelm Dahlerup & Georg E.W. Møller, 1872-75), Kongens Nytorv 34 ("The White Lady"):
+// white neoclassical palace front on Kongens Nytorv with two 45-deg chamfered corners, ground-floor portico & café
+// veranda, sculpted central attic pediment with gilt lettering & three flagpoles, steep dark-slate mansard (19.5->27.1 m),
+// glazed Palm Court skylight pyramid (11.5->13.7 m), inner west wing (21.5 m) and 82 m wing along Hovedvagtsgade to Ny Østergade.
+// Every footprint, block height and roof deck is measured from the 0.4 m laser scan and BBR outline; facade ornament by eye.
+function buildAngleterre(M){
+  const [x0,z0,x1,z1]=M.front, G0=GROUND, L=Math.hypot(x1-x0, z1-z0);
+  // u = along Kongens Nytorv front N->S; n = outward ENE toward square; t = inward WSW along Hovedvagtsgade
+  const ux=(x1-x0)/L, uz=(z1-z0)/L, nx=uz, nz=-ux, ang=Math.atan2(uz, ux);
+  const XZ=(s,t)=>[x0+ux*s-nx*t, z0+uz*s-nz*t], P=(s,t,y)=>[x0+ux*s-nx*t, G0+y, z0+uz*s-nz*t];
+  const sN=t=>-6.45+0.0195*(t-6);   // exact BBR north street wall along Hovedvagtsgade
+  const white=[216,212,204], whiteL=[230,226,218], whiteD=[184,180,172], whiteW=[212,208,200];
+  const slate=[64,64,70], slateL=[88,88,94], slateD=[46,46,52];
+  const frameG=[32,46,38], iron=[28,30,32], gold=[212,174,76], pane=[28,32,36], glassR=[82,104,114], ribG=[180,186,190], awn=[210,206,196];
+  const prism=blockPrism, ring=blockRing, setCol=setBlockCol;
+  const T0=tileFor(...XZ(20, 12));
+  const sbox=(s0, s1, t0, t1, y0, y1, c, kind, under=false)=>{
+    const [cx,cz]=XZ((s0+s1)/2, (t0+t1)/2), T=tileFor(cx,cz);
+    box(T, cx, cz, ang, Math.abs(s1-s0)/2, Math.abs(t1-t0)/2, G0+y0, G0+y1, c, kind);
+    if (under) quad(T, [P(s0,t0,y0),P(s1,t0,y0),P(s1,t1,y0),P(s0,t1,y0)], [0,-1,0], shade(c,0.75), kind, 0);
+  };
+  // Draw a neoclassical framed & glazed window on any vertical wall plane defined by origin O=(x,z), right R=(rx,rz), normal N=(fnx,fnz).
+  const shopSeeds=[0.04,0.12,0.23,0.31,0.44,0.52,0.63,0.74,0.82,0.91]; let shopI=0;
+  const drawWin=(O, R, N, a, y0, w, h, shape, fl, seed, hood='', balc=false, wk=13)=>{
+    const T=tileFor(O[0]+R[0]*a, O[1]+R[1]*a), hw=w/2, Q=(da,o,y)=>[O[0]+R[0]*(a+da)+N[0]*o, G0+y, O[1]+R[1]*(a+da)+N[1]*o];
+    const fn=[N[0],0,N[1]];
+    // white surround & projecting sill
+    facePoly(T, archPts(hw+0.18, y0-0.10, h+0.26, shape), (da,y)=>Q(da,0.08,y), fn, whiteL, wk);
+    quad(T, [Q(-hw-0.24,0.20,y0-0.16),Q(hw+0.24,0.20,y0-0.16),Q(hw+0.24,0.20,y0-0.02),Q(-hw-0.24,0.20,y0-0.02)], fn, whiteL, wk, 0);
+    quad(T, [Q(-hw-0.24,0.02,y0-0.02),Q(hw+0.24,0.02,y0-0.02),Q(hw+0.24,0.20,y0-0.02),Q(-hw-0.24,0.20,y0-0.02)], [0,1,0], whiteL, wk, 0);
+    // dark-green window outer frame + reflective/night-lit glass fan (kind 3, fy < 0.5 avoids mid-bar)
+    facePoly(T, archPts(hw+0.04, y0, h+0.04, shape), (da,y)=>Q(da,0.12,y), fn, frameG, 19);
+    const gp=archPts(hw-0.05, y0+0.05, h-0.09, shape), cy=y0+h/2, c3=Q(0,0.16,cy), spanY=Math.max(0.2, h-0.09);
+    const cv=T.vert(c3[0],c3[1],c3[2], N[0],0,N[1], pane, 2.0, fl*4+1.1, 4, 4, 3, seed, 10, 0);
+    const vs=gp.map(([da,dy])=>{ const q=Q(da,0.16,dy), u=clamp(2+da*0.45,0.5,3.5), hy=fl*4+clamp(0.45+(dy-y0-0.05)/spanY*1.32,0.42,1.82);
+      return T.vert(q[0],q[1],q[2], N[0],0,N[1], pane, u, hy, 4, 4, 3, seed, 10, 0); });
+    for (let i=0;i<vs.length;i++){ const j=(i+1)%vs.length, A=Q(gp[i][0],0.16,gp[i][1]), B=Q(gp[j][0],0.16,gp[j][1]);
+      const vn=faceN(c3[0],c3[1],c3[2], A[0],A[1],A[2], B[0],B[1],B[2]);
+      if (vn.x*N[0]+vn.z*N[1]>0) T.tri(cv,vs[i],vs[j]); else T.tri(cv,vs[j],vs[i]); }
+    // slender dark-green transom & central mullion
+    const yt=y0+h*0.72;
+    quad(T, [Q(-hw+0.04,0.19,yt-0.025),Q(hw-0.04,0.19,yt-0.025),Q(hw-0.04,0.19,yt+0.025),Q(-hw+0.04,0.19,yt+0.025)], fn, frameG, 19, 0);
+    quad(T, [Q(-0.025,0.19,y0+0.04),Q(0.025,0.19,y0+0.04),Q(0.025,0.19,y0+h-0.04),Q(-0.025,0.19,y0+h-0.04)], fn, frameG, 19, 0);
+    // classical lintel hood or triangular pediment above window
+    if (hood==='tri'){
+      facePoly(T, [[-hw-0.30,y0+h+0.16],[hw+0.30,y0+h+0.16],[0,y0+h+0.72]], (da,y)=>Q(da,0.24,y), fn, whiteL, wk);
+      facePoly(T, [[-hw-0.14,y0+h+0.24],[hw+0.14,y0+h+0.24],[0,y0+h+0.56]], (da,y)=>Q(da,0.28,y), fn, white, wk);
+    } else if (hood==='flat'){
+      quad(T, [Q(-hw-0.28,0.24,y0+h+0.14),Q(hw+0.28,0.24,y0+h+0.14),Q(hw+0.28,0.24,y0+h+0.34),Q(-hw-0.28,0.24,y0+h+0.34)], fn, whiteL, wk, 0);
+      quad(T, [Q(-hw-0.28,0.02,y0+h+0.34),Q(hw+0.28,0.02,y0+h+0.34),Q(hw+0.28,0.24,y0+h+0.34),Q(-hw-0.28,0.24,y0+h+0.34)], [0,1,0], whiteL, wk, 0);
+    }
+    // slender wrought-iron French balcony rail
+    if (balc){
+      for (const y of [y0+0.08, y0+0.86]) quad(T, [Q(-hw-0.15,0.34,y-0.03),Q(hw+0.15,0.34,y-0.03),Q(hw+0.15,0.34,y+0.03),Q(-hw-0.15,0.34,y+0.03)], fn, iron, 19, 0);
+      for (let k=0;k<=5;k++){ const x=-hw-0.12+(w+0.24)*k/5; quad(T, [Q(x-0.02,0.34,y0+0.06),Q(x+0.02,0.34,y0+0.06),Q(x+0.02,0.34,y0+0.86),Q(x-0.02,0.34,y0+0.86)], fn, iron, 19, 0); }
+    }
+  };
+  // Draw a projecting white horizontal moulding strip along wall edge A->B with outward normal N
+  const band=(A, B, N, y0, y1, d, c, wk=13)=>{
+    const T=tileFor((A[0]+B[0])/2,(A[1]+B[1])/2), fn=[N[0],0,N[1]];
+    const qa=(p,o,y)=>[p[0]+N[0]*o, G0+y, p[1]+N[1]*o];
+    quad(T, [qa(A,d,y0),qa(B,d,y0),qa(B,d,y1),qa(A,d,y1)], fn, c, wk, 0);
+    quad(T, [qa(A,0,y1),qa(B,0,y1),qa(B,d,y1),qa(A,d,y1)], [0,1,0], c, wk, 0);
+    quad(T, [qa(A,0,y0),qa(B,0,y0),qa(B,d,y0),qa(A,d,y0)], [0,-1,0], shade(c,0.72), wk, 0);
+  };
+
+  // ==================== 1. KONGENS NYTORV FRONT PALACE WING (t = 2.8 .. 17.2 m, y = 0 .. 27.1 m) ====================
+  // Exact ground-up white body matching the BBR chamfered corners & Østergade south return (eave 19.5 m per laser scan)
+  const eavePts=[
+    XZ(-6.45, 6.0), XZ(-4.12, 2.75), XZ(45.89, 2.85), XZ(48.45, 5.88),
+    XZ(48.53, 13.10), XZ(40.94, 12.96), XZ(40.94, 14.96), XZ(31.12, 15.20),
+    XZ(31.12, 17.20), XZ(-6.22, 17.20)
+  ];
+  const eaveR=ring(eavePts);
+  walls(T0, eaveR, G0, G0+19.5, white, 13, 0, 4, 0);
+  cap(T0, [eaveR], G0+19.5, slateD, 12, 0);
+  setCol(eaveR, 19.5);
+
+  // Horizontal neoclassical cornices & string courses wrapping NE chamfer, Kongens Nytorv front, SE chamfer & Østergade return
+  const frontEdges=[
+    [XZ(-6.22,17.20), XZ(-6.45,6.0)],
+    [XZ(-6.45,6.0), XZ(-4.12,2.75)],
+    [XZ(-4.12,2.75), XZ(45.89,2.85)],
+    [XZ(45.89,2.85), XZ(48.45,5.88)],
+    [XZ(48.45,5.88), XZ(48.53,13.10)],
+  ];
+  for (const [A,B] of frontEdges){
+    const dx=B[0]-A[0], dz=B[1]-A[1], l=Math.hypot(dx,dz)||1;
+    let N=[dz/l, -dx/l];
+    const mx=(A[0]+B[0])/2, mz=(A[1]+B[1])/2;
+    if (N[0]*(mx-XZ(20,12)[0])+N[1]*(mz-XZ(20,12)[1]) < 0) N=[-N[0], -N[1]];
+    band(A, B, N, 0.0, 0.62, 0.14, whiteD);          // plinth
+    band(A, B, N, 4.88, 5.34, 0.34, whiteL);         // 1st-floor entablature
+    band(A, B, N, 9.88, 10.28, 0.24, whiteL);        // 2nd-floor string course
+    band(A, B, N, 14.32, 14.68, 0.22, whiteL);       // 3rd-floor string course
+    band(A, B, N, 18.36, 18.70, 0.22, whiteD);       // frieze bed
+    band(A, B, N, 18.70, 19.52, 0.56, whiteL);       // grand projecting bracketed cornice
+  }
+
+  // Symmetrical window bays on Kongens Nytorv front (15 bays across s=-4.1..45.9: 1 + 5 + 3 center + 5 + 1)
+  {
+    const O=XZ(0, 2.80), R=[ux, uz], N=[nx, nz];
+    const bays=[];
+    bays.push(-2.1);                                   // north corner bay
+    for (let k=0;k<13;k++) bays.push(1.85 + k*3.14);   // 13 main bays (s=1.85..39.53, centre at k=6 -> s=20.69)
+    bays.push(43.6);                                   // south corner bay
+    bays.forEach((bs, bi)=>{
+      const center = bi>=6 && bi<=8, end = bi===0 || bi===14, sd=0.13+bi*0.17;
+      if (!center) drawWin(O, R, N, bs, 0.65, 1.85, 3.65, 'round', 0, shopSeeds[shopI++%shopSeeds.length]);
+      else drawWin(O, R, N, bs, 0.42, 2.05, 3.92, 'round', 0, shopSeeds[shopI++%shopSeeds.length]);
+      // 1st floor piano nobile: tall French doors with triangular pediments on centre/ends, flat hoods elsewhere, balconies
+      drawWin(O, R, N, bs, 5.72, 1.72, 3.28, 'rect', 1, sd+0.11, (center||end) ? 'tri' : 'flat', !center);
+      // 2nd floor
+      drawWin(O, R, N, bs, 10.68, 1.66, 2.94, 'rect', 2, sd+0.23, center ? 'flat' : '');
+      // 3rd floor
+      drawWin(O, R, N, bs, 15.08, 1.62, 2.54, 'rect', 3, sd+0.37, '');
+    });
+    // Vertical giant pilasters framing the 3-bay central pavilion & end bays
+    for (const ps of [-0.15, 15.9, 25.5, 41.5]) sbox(ps-0.28, ps+0.28, 2.58, 2.85, 5.34, 18.7, whiteL, 13);
+  }
+  // Windows on the Hovedvagtsgade NE flank, NE chamfer, SE chamfer & Østergade south return (no blank street walls!)
+  for (const [A, B, nb] of [[XZ(-6.22,17.20), XZ(-6.45,6.0), 3], [XZ(-6.45,6.0), XZ(-4.12,2.75), 1], [XZ(45.89,2.85), XZ(48.45,5.88), 1], [XZ(48.45,5.88), XZ(48.53,13.10), 2]]){
+    const dx=B[0]-A[0], dz=B[1]-A[1], l=Math.hypot(dx,dz), R=[dx/l, dz/l];
+    let N=[dz/l, -dx/l]; if (N[0]*((A[0]+B[0])/2-XZ(20,12)[0])+N[1]*((A[1]+B[1])/2-XZ(20,12)[1])<0) N=[-N[0],-N[1]];
+    for (let k=0;k<nb;k++){
+      const a=(k+0.5)*l/nb, sd=0.41+k*0.23+A[0]*0.01;
+      drawWin(A, R, N, a, 0.65, 1.80, 3.65, 'round', 0, shopSeeds[shopI++%shopSeeds.length]);
+      drawWin(A, R, N, a, 5.72, 1.68, 3.28, 'rect', 1, sd+0.11, 'tri', true);
+      drawWin(A, R, N, a, 10.68, 1.62, 2.94, 'rect', 2, sd+0.23, 'flat');
+      drawWin(A, R, N, a, 15.08, 1.58, 2.54, 'rect', 3, sd+0.37, '');
+    }
+  }
+
+  // ==================== 2. GROUND-FLOOR PORTICO, VERANDA CANOPY & ROYAL SUITE BALCONY (t = 0 .. 2.8 m) ====================
+  {
+    const sC=20.69;
+    // Central neoclassical entrance portico (s=15.9..25.5, t=-0.25..2.85, y=0..5.35) with paired columns & Royal Suite balustrade
+    sbox(15.9, 25.5, -0.25, 2.85, 4.78, 5.35, whiteL, 13, true);
+    sbox(15.85, 25.55, -0.22, 0.08, 6.14, 6.32, whiteL, 13, true);       // stone balcony coping
+    for (let k=0;k<=14;k++){ const bs=16.1+9.2*k/14; sbox(bs-0.07,bs+0.07,-0.16,0.02,5.35,6.15,whiteL,13); }
+    for (const bs of [16.0, 25.4]){ sbox(bs-0.18,bs+0.18,-0.25,2.85,5.35,6.35,whiteL,13); }
+    for (const cs of [16.2, 17.0, 19.2, 22.2, 24.4, 25.2]){              // six classical portico columns to street
+      const [cx,cz]=XZ(cs, 0.15);
+      box(T0, cx, cz, ang, 0.28, 0.28, G0, G0+0.62, whiteD, 13);
+      cyl(T0, cx, cz, 0.21, G0+0.62, G0+4.60, 10, whiteL, 13);
+      box(T0, cx, cz, ang, 0.28, 0.28, G0+4.60, G0+4.78, whiteL, 13);
+    }
+    const [px,pz]=XZ(sC, -0.28);
+    letters(T0, "D'ANGLETERRE", px, 4.90, pz, nx, nz, 0.34, gold, 14, 0.03);
+    // Flanking ground-floor café veranda & warm taupe-cream sloped awnings with dark-green iron trim (DSM ~5.1 m)
+    for (const [sa,sb] of [[0.2, 15.8], [25.6, 41.0]]){
+      quad(T0, [P(sa,2.8,4.72),P(sb,2.8,4.72),P(sb,0.15,3.72),P(sa,0.15,3.72)], [nx*0.35,0.93,nz*0.35], awn, 19, 0);
+      quad(T0, [P(sa,2.8,4.66),P(sb,2.8,4.66),P(sb,0.15,3.66),P(sa,0.15,3.66)], [-nx*0.35,-0.93,-nz*0.35], shade(awn,0.75), 19, 0);
+      sbox(sa, sb, 0.10, 0.20, 3.48, 3.74, awn, 19);
+      sbox(sa, sb, 0.08, 0.21, 3.44, 3.51, frameG, 19);
+      const np=Math.max(3, Math.round((sb-sa)/3.8));
+      for (let k=0;k<=np;k++){ const ps=sa+(sb-sa)*k/np; sbox(ps-0.05,ps+0.05,0.14,0.24,0,3.68,frameG,19); }
+    }
+    setCol(ring([XZ(0,0), XZ(41.2,0), XZ(41.2,2.8), XZ(0,2.8)]), 5.35);
+  }
+
+  // ==================== 3. FRONT STEEP SLATE MANSARD (19.5 -> 27.1 m), DORMERS, PEDIMENT & FLAGPOLES ====================
+  {
+    // Exact DSM profile: slopes steeply from eave 19.5 m (t=2.8) to flat 27.1 m deck (t=9.0..17.0, s=-1.6..40.6)
+    const topPts=[
+      XZ(-1.6, 9.0), XZ(40.6, 9.0), XZ(40.6, 13.0), XZ(40.6, 14.9),
+      XZ(31.1, 15.2), XZ(31.1, 17.0), XZ(-1.6, 17.0)
+    ];
+    // Connect eave polygon segments cleanly up to the 27.1 m top deck (all kind 12 slate — not floodlit at night)
+    const mansQuad=(A0, B0, B1, A1, want=[0,1,0])=>{
+      const mx=(A0[0]+B0[0])/2, mz=(A0[1]+B0[1])/2, T=tileFor(mx,mz);
+      quad(T, [[A0[0],G0+19.5,A0[1]],[B0[0],G0+19.5,B0[1]],[B1[0],G0+27.1,B1[1]],[A1[0],G0+27.1,A1[1]]], want, slate, 12, 0);
+    };
+    mansQuad(XZ(-4.12,2.75), XZ(45.89,2.85), XZ(40.6,9.0), XZ(-1.6,9.0));          // main Kongens Nytorv slope
+    mansQuad(XZ(-6.45,6.0), XZ(-4.12,2.75), XZ(-1.6,9.0), XZ(-1.6,9.0));           // NE chamfer hip
+    mansQuad(XZ(-6.22,17.2), XZ(-6.45,6.0), XZ(-1.6,9.0), XZ(-1.6,17.0));          // Hovedvagtsgade NE flank
+    mansQuad(XZ(45.89,2.85), XZ(48.45,5.88), XZ(40.6,9.0), XZ(40.6,9.0));          // SE chamfer hip
+    mansQuad(XZ(48.45,5.88), XZ(48.53,13.10), XZ(40.6,13.0), XZ(40.6,9.0));        // Østergade south hip
+    mansQuad(XZ(48.53,13.10), XZ(40.94,12.96), XZ(40.6,13.0), XZ(40.6,13.0), [-nx,0,-nz]);      // south return close
+    mansQuad(XZ(40.94,12.96), XZ(40.94,14.96), XZ(40.6,14.9), XZ(40.6,13.0));      // south inner hip
+    // the steep back of the roof: in the scan the deck stays at 27 m until 17 m behind the front, then drops almost straight
+    mansQuad(XZ(40.94,14.96), XZ(31.12,15.2), XZ(31.1,15.2), XZ(40.6,14.9), [-nx,0,-nz]);
+    mansQuad(XZ(31.12,15.2), XZ(31.12,17.2), XZ(31.1,17.0), XZ(31.1,15.2), [ux,0,uz]);
+    mansQuad(XZ(31.12,17.2), XZ(-6.22,17.2), XZ(-1.6,17.0), XZ(31.1,17.0), [-nx,0,-nz]);
+    // Flat 27.1 m roof deck wearing the lean-corrected aerial photo
+    capLean(topPts, 27.1);
+    setCol(ring(topPts), 27.1);
+    setCol(ring([XZ(-4.12,2.75), XZ(45.89,2.85), XZ(40.6,9.0), XZ(-1.6,9.0)]), 24.0);
+
+    // Central sculpted white attic pediment & balustrade (s=15.5..25.9, rising to 26.7 m per DSM) + 3 flagpoles (29..31.4 m)
+    const sC=20.69;
+    sbox(15.45, 25.95, 2.72, 3.35, 19.5, 20.95, whiteL, 13);                       // attic parapet base
+    sbox(15.65, 25.75, 2.75, 5.8, 19.5, 23.65, white, 13);                         // central pediment attic wall
+    for (const ps of [15.95, 16.9, 24.5, 25.45]) sbox(ps-0.22, ps+0.22, 2.58, 2.78, 19.55, 23.45, whiteL, 13);
+    sbox(17.15, 24.25, 2.66, 2.76, 20.75, 22.55, whiteD, 13);                      // subtle framed frieze panel
+    sbox(17.30, 24.10, 2.63, 2.76, 20.88, 22.42, white, 13);
+    { const [lx,lz]=XZ(sC, 2.57); letters(T0, "HOTEL D'ANGLETERRE", lx, 21.38, lz, nx, nz, 0.44, gold, 14, 0.04); }
+    sbox(15.4, 26.0, 2.48, 3.3, 23.35, 23.80, whiteL, 13, true);                   // pediment base cornice
+    facePoly(T0, [[-4.8,23.75],[4.8,23.75],[0,26.65]], (ds,y)=>P(sC+ds, 2.62, y), [nx,0,nz], whiteL, 13);
+    facePoly(T0, [[-3.8,23.90],[3.8,23.90],[0,26.05]], (ds,y)=>P(sC+ds, 2.56, y), [nx,0,nz], white, 13);
+    // pitched slate backing behind the triangular pediment so it looks solid from the sides and roof
+    quad(T0, [P(sC-4.8,2.64,23.75),P(sC-4.8,6.2,23.75),P(sC,6.2,26.65),P(sC,2.64,26.65)], [-ux*0.5,0.85,-uz*0.5], slate, 12, 0);
+    quad(T0, [P(sC+4.8,2.64,23.75),P(sC+4.8,6.2,23.75),P(sC,6.2,26.65),P(sC,2.64,26.65)], [ux*0.5,0.85,uz*0.5], slate, 12, 0);
+    // gilded crest medallion in the pediment tympanum & flanking white stone urns
+    { const [cx,cz]=XZ(sC, 2.50); ball(T0, cx, G0+24.75, cz, 0.54, gold, 14, 8); }
+    for (const ds of [-5.2, 5.2]){ const [ux2,uz2]=XZ(sC+ds, 2.85); cyl(T0, ux2, uz2, 0.24, G0+23.75, G0+24.75, 8, whiteL, 13); ball(T0, ux2, G0+24.95, uz2, 0.26, whiteL, 13, 6); }
+    // three famous Hotel d'Angleterre flagpoles behind the pediment (DSM peaks: 28.8 m, 31.4 m, 29.8 m)
+    for (const [fs, fh, col] of [[16.4, 29.0, [202,38,44]], [sC, 31.4, [202,38,44]], [25.0, 29.8, [238,236,230]]]){
+      const [fx,fz]=XZ(fs, 4.9);
+      cyl(T0, fx, fz, 0.07, G0+22.5, G0+fh, 6, whiteL, 19);
+      quad(T0, [P(fs,4.9,fh-1.6),P(fs+2.1,5.3,fh-1.3),P(fs+2.1,5.3,fh-0.25),P(fs,4.9,fh-0.2)], [nx,0,nz], col, 19, 0);
+      quad(T0, [P(fs,4.9,fh-1.6),P(fs+2.1,5.3,fh-1.3),P(fs+2.1,5.3,fh-0.25),P(fs,4.9,fh-0.2)], [-nx,0,-nz], col, 19, 0);
+    }
+    setCol(ring([XZ(15.6,2.7), XZ(25.8,2.7), XZ(25.8,6.2), XZ(15.6,6.2)]), 26.8);
+
+    // Classic arched dormers along the Kongens Nytorv mansard slope (5 each side, clear of the attic parapet)
+    const dO=XZ(0, 4.10), dR=[ux, uz], dN=[nx, nz];
+    for (let k=0;k<13;k++){
+      const bs=1.85+k*3.14; if (bs>14.8 && bs<26.6) continue;
+      sbox(bs-0.68, bs+0.68, 4.10, 6.4, 20.1, 22.35, slateL, 12);
+      ridgeRoof(XZ(bs+0.74,4.02), XZ(bs+0.74,6.4), XZ(bs-0.74,6.4), XZ(bs-0.74,4.02), 22.35, 22.92, slateL, 12, 0, 0, whiteL);
+      drawWin(dO, dR, dN, bs, 20.22, 1.00, 1.85, 'round', 4, 0.21+k*0.13);
+    }
+    // Two mansard dormers tucked cleanly on the Østergade south hip (zero overhang past eave!)
+    for (const [dt, ds0] of [[7.6, 0.67], [10.6, 0.39]]){
+      const dm=XZ(46.5, dt);
+      box(T0, dm[0]-ux*0.95, dm[1]-uz*0.95, ang, 0.95, 0.62, G0+20.0, G0+21.95, slateL, 12);
+      drawWin(dm, [-nx,-nz], [ux,uz], 0, 20.12, 0.92, 1.65, 'round', 4, ds0);
+    }
+  }
+
+  // ==================== 4. PALM COURT COURTYARD, GALLERIES & GLASS SKYLIGHT PYRAMID (t = 17.0 .. 37.2 m) ====================
+  // East courtyard gallery behind front wing (t=17.0..20.6, s=9.5..29.3): steep slate 27.1->20.6 then stepped gallery 20.6->14.4
+  {
+    prism([XZ(9.5,17.0), XZ(29.3,17.0), XZ(29.3,18.6), XZ(9.5,18.6)], 20.6, whiteW, 1, 3.6);
+    quad(T0, [P(9.5,17.0,27.1),P(29.3,17.0,27.1),P(29.3,18.6,20.6),P(9.5,18.6,20.6)], [-nx*0.96,0.28,-nz*0.96], slate, 12, 0);
+    prism([XZ(9.5,18.6), XZ(29.3,18.6), XZ(29.3,20.6), XZ(9.5,20.6)], 14.4, whiteW, 1, 3.6);
+    quad(T0, [P(9.5,18.6,20.6),P(29.3,18.6,20.6),P(29.3,20.6,14.4),P(9.5,20.6,14.4)], [-nx*0.95,0.31,-nz*0.95], slateL, 12, 0);
+    for (const [s0,d] of [[9.5,-1],[29.3,1]])                             // the ends of the two slopes
+      for (const [t0,t1,y0,y1] of [[17.0,18.6,20.6,27.1],[18.6,20.6,14.4,20.6]])
+        quad(T0, [P(s0,t0,y0),P(s0,t1,y0),P(s0,t0,y1),P(s0,t0,y1)], [ux*d,0,uz*d], slate, 12, 0);
+    setCol(ring([XZ(9.5,17.0), XZ(29.3,17.0), XZ(29.3,18.6), XZ(9.5,18.6)]), 24.0);
+    setCol(ring([XZ(9.5,18.6), XZ(29.3,18.6), XZ(29.3,20.6), XZ(9.5,20.6)]), 17.5);
+  }
+  // South courtyard wall/gallery (s=29.2..31.4, t=17.0..37.2: 16.6 m per DSM) & north stepped gallery (s=8.8..10.6: 21.4->14.2 m)
+  prism([XZ(29.2,17.0), XZ(31.4,17.0), XZ(31.4,37.2), XZ(29.2,37.2)], 16.6, whiteW, 1, 3.6, 0.3);
+  {
+    prism([XZ(8.8,17.0), XZ(10.6,17.0), XZ(10.6,37.2), XZ(8.8,37.2)], 14.2, whiteW, 1, 3.6);
+    const Tn=tileFor(...XZ(9.7,27));
+    quad(Tn, [P(8.8,17.0,21.4),P(8.8,37.2,21.4),P(10.6,37.2,14.2),P(10.6,17.0,14.2)], [ux*0.95,0.28,uz*0.95], slateL, 12, 0);
+    setCol(ring([XZ(8.8,17.0), XZ(10.6,17.0), XZ(10.6,37.2), XZ(8.8,37.2)]), 18.0);
+  }
+  // Palm Court glass skylight pyramid (s=10.6..29.2, t=20.6..36.6: ground-up base to 11.5 m, pyramid apex 13.7 m)
+  // Glass roof uses kind 12 so it reflects daylight without glowing at night!
+  {
+    const cPts=[XZ(10.6,20.6), XZ(29.2,20.6), XZ(29.2,36.6), XZ(10.6,36.6)];
+    prism(cPts, 11.5, whiteW, 1, 3.6);
+    const C=[P(10.9,20.9,11.55), P(28.9,20.9,11.55), P(28.9,36.3,11.55), P(10.9,36.3,11.55)], top=P(19.9, 28.6, 13.7);
+    const Tc=tileFor(...XZ(19.9, 28.6));
+    const bar=(p0, p1, w)=>{ const dx=p1[0]-p0[0], dz=p1[2]-p0[2], l=Math.hypot(dx,dz)||1, px=-dz/l*w, pz=dx/l*w;
+      quad(Tc, [[p0[0]-px,p0[1]+0.03,p0[2]-pz],[p0[0]+px,p0[1]+0.03,p0[2]+pz],[p1[0]+px,p1[1]+0.03,p1[2]+pz],[p1[0]-px,p1[1]+0.03,p1[2]-pz]], [0,1,0], ribG, 12, 0); };
+    for (let e=0;e<4;e++){
+      const f=(e+1)%4;
+      quad(Tc, [C[e],C[f],top,top], [0,1,0], glassR, 12, 0);
+      bar(C[e], top, 0.14);                                            // crisp structural hip ribs
+      const mid=[0.5*(C[e][0]+C[f][0]), C[e][1], 0.5*(C[e][2]+C[f][2])];
+      bar(mid, top, 0.06);                                             // central skylight mullion per face
+    }
+    // three concentric horizontal purlin rings across the glass pyramid (matches the gridded skylight in the oblique photo)
+    for (const r of [0.25, 0.50, 0.75]){
+      const ringP=C.map(c=>[c[0]+(top[0]-c[0])*r, c[1]+(top[1]-c[1])*r, c[2]+(top[2]-c[2])*r]);
+      for (let e=0;e<4;e++) bar(ringP[e], ringP[(e+1)%4], 0.06);
+    }
+    setCol(ring(cPts), 13.7);
+  }
+
+  // ==================== 5. INNER WEST WING BEHIND PALM COURT (t = 36.6 .. 52.6 m, s = 8.6 .. 34.3 m) ====================
+  // Ground-up prisms measured from the scan: 16.8 m courtyard step, 21.5 m main deck, 21.4 m SW step & filled SW notch
+  prism([XZ(9.5,36.6), XZ(31.6,36.6), XZ(31.6,38.6), XZ(9.5,38.6)], 16.8, whiteW, 1, 3.6);
+  prism([XZ(8.8,38.6), XZ(33.7,38.6), XZ(33.7,48.6), XZ(8.8,48.6)], 21.5, whiteW, 1, 3.6, 0.35);
+  prism([XZ(30.9,48.5), XZ(34.3,48.5), XZ(34.3,50.9), XZ(30.9,50.9)], 21.4, whiteW, 1, 3.6, 0.3);
+  prism([XZ(8.6,48.5), XZ(15.2,48.5), XZ(15.2,52.6), XZ(8.6,52.6)], 21.4, whiteW, 1, 3.6, 0.3);  // exact BBR SW notch
+  // Two small semicircular staircase turrets on the inner west courtyard wall (exact BBR footprint)
+  for (const st of [18.9, 22.7]){ const [cx,cz]=XZ(st, 48.7); cyl(tileFor(cx,cz), cx, cz, 0.85, G0, G0+20.8, 10, whiteW, 1); }
+
+  // ==================== 6. LONG NORTH WING ALONG HOVEDVAGTSGADE (t = 17.0 .. 91.2 m) ====================
+  // Exact laser-scan cross-section: crisp white street facade to 19.8 m, narrow steep mansard (19.8->21.4 m over 1.35 m),
+  // 21.4 m terrace band (ds=1.35..4.0 m) and recessed rooftop penthouses behind (21.5..24.5 m).
+  {
+    const tA=17.0, tB=88.1, dM=1.35;
+    const nEdge=[XZ(sN(tA),tA), XZ(sN(tB),tB), XZ(sN(tB)+dM,tB), XZ(sN(tA)+dM,tA)];
+    const nR=ring(nEdge), Tn=tileFor(...XZ(-4, 52));
+    walls(Tn, nR, G0, G0+19.8, white, 4, 0, 4, 0);
+    cap(Tn, [nR], G0+19.8, slateD, 12, 0);
+    const [A0, B0, B1, A1] = nEdge;
+    const dx=B0[0]-A0[0], dz=B0[1]-A0[1], lenN=Math.hypot(dx,dz), rN=[dx/lenN, dz/lenN];
+    const nOut=[dz/lenN, -dx/lenN]; if (nOut[1]>0){ nOut[0]=-nOut[0]; nOut[1]=-nOut[1]; } // NNW outward into Hovedvagtsgade
+    // Horizontal white cornices & string courses along Hovedvagtsgade (kind 4 -> un-floodlit plaster matching dusk lighting)
+    band(A0, B0, nOut, 0.0, 0.62, 0.14, whiteD, 4);
+    band(A0, B0, nOut, 4.88, 5.30, 0.28, whiteL, 4);
+    band(A0, B0, nOut, 9.88, 10.22, 0.20, whiteL, 4);
+    band(A0, B0, nOut, 14.32, 14.62, 0.18, whiteL, 4);
+    band(A0, B0, nOut, 19.25, 19.82, 0.42, whiteL, 4);
+    // Steep narrow dark-slate mansard slope (19.8 -> 21.4 m over 1.35 m)
+    quad(Tn, [[A0[0],G0+19.8,A0[1]],[B0[0],G0+19.8,B0[1]],[B1[0],G0+21.4,B1[1]],[A1[0],G0+21.4,A1[1]]], [nOut[0]*0.76,0.65,nOut[1]*0.76], slate, 12, 0);
+    setCol(nR, 21.4);
+    // 18 rhythmic neoclassical window bays × 4 floors + mansard dormers along Hovedvagtsgade (matches oblique photo!)
+    const dA=[A0[0]-nOut[0]*0.35, A0[1]-nOut[1]*0.35];
+    for (let k=0;k<18;k++){
+      const a=(k+0.5)*lenN/18, sd=0.17+k*0.11;
+      drawWin(A0, rN, nOut, a, 0.68, 1.55, 3.45, 'round', 0, shopSeeds[shopI++%shopSeeds.length], '', false, 4);
+      drawWin(A0, rN, nOut, a, 5.75, 1.48, 3.15, 'rect', 1, sd+0.13, 'flat', false, 4);
+      drawWin(A0, rN, nOut, a, 10.68, 1.44, 2.85, 'rect', 2, sd+0.27, '', false, 4);
+      drawWin(A0, rN, nOut, a, 15.08, 1.40, 2.48, 'rect', 3, sd+0.41, '', false, 4);
+      const px=dA[0]+rN[0]*a, pz=dA[1]+rN[1]*a, Td=tileFor(px,pz);
+      box(Td, px-nOut[0]*0.45, pz-nOut[1]*0.45, Math.atan2(dz,dx), 0.56, 0.55, G0+19.85, G0+21.35, slateL, 12);
+      drawWin(dA, rN, nOut, a, 19.90, 0.82, 1.32, 'rect', 4, sd+0.53, '', false, 4);
+    }
+    // Flat 21.4 m terrace deck behind the mansard (ds = 1.35 .. 4.0 m)
+    prism([XZ(sN(tA)+dM,tA), XZ(sN(tB)+dM,tB), XZ(sN(tB)+4.0,tB), XZ(sN(tA)+4.0,tA)], 21.4, whiteW, 1, 3.6);
+  }
+  // Inner recessed blocks behind the 21.4 m Hovedvagtsgade terrace, every one ground-up & measured from the scan:
+  // 6a. Front-north transition terrace (t=17.0..25.0, ds=4.0..8.8): 21.5 m
+  prism([XZ(sN(17)+4.0,17.0), XZ(sN(25)+4.0,25.0), XZ(8.8,25.0), XZ(8.8,17.0)], 21.5, whiteW, 1, 3.6);
+  // 6b. Recessed north penthouse (t=25.0..46.0, ds=4.0..8.8): 24.0 m
+  prism([XZ(sN(25)+4.0,25.0), XZ(sN(46)+4.0,46.0), XZ(8.8,46.0), XZ(8.8,25.0)], 24.0, whiteW, 1, 3.6, 0.35);
+  // 6c. High technical block (t=46.0..52.8, ds=4.0..9.2): 24.5 m
+  prism([XZ(sN(46)+4.0,46.0), XZ(sN(52.8)+4.0,52.8), XZ(9.2,52.8), XZ(9.2,46.0)], 24.5, whiteW, 1, 3.6, 0.35);
+  // 6d. Mid-west low courtyard annex (t=52.8..60.3, s=2.6..8.7): 10.2 m
+  prism([XZ(2.6,52.8), XZ(2.6,60.3), XZ(8.7,60.3), XZ(8.7,52.8)], 10.2, whiteW, 1, 3.4);
+  // 6e. Mid-west narrow wing behind terrace (t=52.8..67.5: 21.8 m; t=67.5..78.9: 23.2 m)
+  prism([XZ(sN(52.8)+4.0,52.8), XZ(sN(67.5)+4.0,67.5), XZ(2.8,67.5), XZ(2.8,52.8)], 21.8, whiteW, 1, 3.6, 0.3);
+  prism([XZ(sN(67.5)+4.0,67.5), XZ(sN(78.9)+4.0,78.9), XZ(2.6,78.9), XZ(2.6,67.5)], 23.2, whiteW, 1, 3.6, 0.3);
+  // 6f. NW inner courtyard tower (t=72.9..78.9, s=2.6..8.5: 25.0 m) + low 4.2 m link (s=8.5..13.1)
+  prism([XZ(2.6,72.9), XZ(2.6,78.9), XZ(8.5,78.9), XZ(8.5,72.9)], 25.0, whiteW, 1, 3.6, 0.35);
+  prism([XZ(8.5,72.9), XZ(8.5,78.9), XZ(13.1,78.9), XZ(13.1,72.9)], 4.2, whiteW, 1, 3.2);
+  // 6g. NW chamfered corner block at Hovedvagtsgade & Ny Østergade (t=78.9..91.2, exact BBR corner, eave 20.2 -> 21.4 m)
+  {
+    const nwBot=[XZ(-4.9,78.9), XZ(-4.85,88.1), XZ(-2.45,91.2), XZ(6.46,90.97), XZ(5.85,82.87), XZ(5.85,78.9)];
+    const nwTop=[XZ(-3.8,78.9), XZ(-3.8,90.0), XZ(5.3,90.0), XZ(5.3,78.9)];
+    const nwR=ring(nwBot), Tnw=tileFor(...XZ(0, 85));
+    walls(Tnw, nwR, G0, G0+20.2, white, 4, 0, 4, 0);
+    const mq=(a0,b0,b1,a1)=>quad(Tnw, [[a0[0],G0+20.2,a0[1]],[b0[0],G0+20.2,b0[1]],[b1[0],G0+21.4,b1[1]],[a1[0],G0+21.4,a1[1]]], [0,1,0], slate, 12, 0);
+    mq(nwBot[1], nwBot[2], nwTop[1], nwTop[1]);                                    // NW chamfer hip
+    mq(nwBot[2], nwBot[3], nwTop[2], nwTop[1]);                                    // Ny Østergade west mansard
+    mq(nwBot[3], nwBot[4], nwTop[2], nwTop[2]);                                    // SW hip
+    mq(nwBot[4], nwBot[5], nwTop[3], nwTop[2]);                                    // courtyard south slope
+    capLean(nwTop, 21.4);
+    // Crisp windows & cornices on NW chamfer & Ny Østergade street faces (no blank walls, un-floodlit kind 4 at night!)
+    for (const [A, B, nb] of [[nwBot[1], nwBot[2], 1], [nwBot[2], nwBot[3], 3], [nwBot[3], nwBot[4], 2]]){
+      const dx=B[0]-A[0], dz=B[1]-A[1], l=Math.hypot(dx,dz), R=[dx/l, dz/l];
+      let N=[dz/l, -dx/l]; if (N[0]*((A[0]+B[0])/2-XZ(0.5,85)[0])+N[1]*((A[1]+B[1])/2-XZ(0.5,85)[1])<0) N=[-N[0],-N[1]];
+      band(A, B, N, 4.88, 5.30, 0.24, whiteL, 4);
+      band(A, B, N, 19.65, 20.22, 0.36, whiteL, 4);
+      for (let k=0;k<nb;k++){
+        const a=(k+0.5)*l/nb, sd=0.31+k*0.19+A[0]*0.01;
+        drawWin(A, R, N, a, 0.68, 1.50, 3.45, 'round', 0, shopSeeds[shopI++%shopSeeds.length], '', false, 4);
+        drawWin(A, R, N, a, 5.75, 1.44, 3.15, 'rect', 1, sd+0.13, 'flat', false, 4);
+        drawWin(A, R, N, a, 10.68, 1.40, 2.85, 'rect', 2, sd+0.27, '', false, 4);
+        drawWin(A, R, N, a, 15.08, 1.36, 2.48, 'rect', 3, sd+0.41, '', false, 4);
+      }
+    }
+    setCol(nwR, 21.4);
+  }
 }
 // collision for a round landmark part: a column of radius r up to `top`
 function solid(x,z,r,top){ rasterFill([ringN(x,z,r,12)], j=>{ const v=Math.round(top*10); if (v>H2[j]) H2[j]=v; }); }
