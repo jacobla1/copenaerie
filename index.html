@@ -2248,6 +2248,7 @@ function buildLandmarks(){
   if (H.teater) buildTeater(H.teater);
   if (H.magasin) buildMagasin(H.magasin);
   if (H.angleterre) buildAngleterre(H.angleterre);
+  if (H.charlottenborg) buildCharlottenborg(H.charlottenborg);
   if (H.holmens){ buildHolmens(H.holmens); buildHolmensGables(); }
   if (H.kgldome) buildTeaterDome(H.kgldome);
   if (H.natbank) buildNatbank(H.natbank);
@@ -3995,6 +3996,424 @@ function buildAngleterre(M){
       }
     }
     setCol(nwR, 21.4);
+  }
+}
+// Charlottenborg Palace (Ewert Janssen & Lambert van Haven, 1672-83), Kongens Nytorv 1: Dutch Baroque red-brick
+// quadrangle enclosing an open courtyard, with pale sandstone dressings, two projecting copper-roofed corner pavilions,
+// steep dark charcoal pantile roofs with dormers and brick chimneys, and the lower east wing crowned by a curved green
+// copper pavilion and cupola. Every footprint, roof ridge, hip and height is measured from the 0.4 m laser scan and BBR
+// 2-ring outline; facade ornament, bay rhythm, portals and balustrades are modelled by eye from the 2025 oblique photos.
+function buildCharlottenborg(M){
+  const [x0,z0]=M.nw, [x1,z1]=M.sw, G0=GROUND, L=Math.hypot(x1-x0, z1-z0);
+  // u (s): N->S along Kongens Nytorv front (0..49.30 m); v (t): W->E along Nyhavn (0..59.26 m)
+  const ux=(x1-x0)/L, uz=(z1-z0)/L, vx=uz, vz=-ux, ang=Math.atan2(uz, ux);
+  const XZ=(s,t)=>[x0+ux*s+vx*t, z0+uz*s+vz*t], P=(s,t,y)=>[x0+ux*s+vx*t, G0+y, z0+uz*s+vz*t];
+  const nW=[-vx,-vz], nE=[vx,vz], nN=[-ux,-uz], nS=[ux,uz];
+  const brick=[118,74,62], brickD=[94,58,48], sand=[206,198,182], sandL=[224,216,200], sandD=[164,156,142];
+  const tile=[54,56,62], tileL=[76,78,84], tileD=[40,42,46];
+  const cop=[114,160,142], copL=[138,182,164], copD=[86,126,110];
+  const winW=[228,224,216], pane=[26,30,34], doorD=[38,34,32], gold=[212,174,76], iron=[30,32,34];
+  const ring=blockRing, setCol=setBlockCol;
+  const T0=tileFor(...XZ(24.6, 28));
+  const cbox=(s0, s1, t0, t1, y0, y1, c, kind, under=false)=>{
+    const [cx,cz]=XZ((s0+s1)/2, (t0+t1)/2), T=tileFor(cx,cz);
+    box(T, cx, cz, ang, Math.abs(s1-s0)/2, Math.abs(t1-t0)/2, G0+y0, G0+y1, c, kind);
+    if (under) quad(T, [P(s0,t0,y0),P(s1,t0,y0),P(s1,t1,y0),P(s0,t1,y0)], [0,-1,0], shade(c,0.74), kind, 0);
+  };
+  const wallQ=(A, B, N, y0, y1, c, kind)=>{
+    const T=tileFor((A[0]+B[0])/2, (A[1]+B[1])/2);
+    quad(T, [[A[0],G0+y0,A[1]],[B[0],G0+y0,B[1]],[B[0],G0+y1,B[1]],[A[0],G0+y1,A[1]]], [N[0],0,N[1]], c, kind, 0);
+  };
+  // m: mitre the ends, so that two bands meet at a corner instead of leaving a notch
+  const band=(A, B, N, y0, y1, d, c, wk, m=false)=>{
+    const T=tileFor((A[0]+B[0])/2, (A[1]+B[1])/2), fn=[N[0],0,N[1]], l=Math.hypot(B[0]-A[0], B[1]-A[1]), e=m ? 1/l : 0;
+    const qa=(p,o,y)=>{ const k=(p===A ? -o : o)*e; return [p[0]+N[0]*o+(B[0]-A[0])*k, G0+y, p[1]+N[1]*o+(B[1]-A[1])*k]; };
+    quad(T, [qa(A,d,y0),qa(B,d,y0),qa(B,d,y1),qa(A,d,y1)], fn, c, wk, 0);
+    quad(T, [qa(A,0,y1),qa(B,0,y1),qa(B,d,y1),qa(A,d,y1)], [0,1,0], c, wk, 0);
+    quad(T, [qa(A,0,y0),qa(B,0,y0),qa(B,d,y0),qa(A,d,y0)], [0,-1,0], shade(c,0.72), wk, 0);
+  };
+  // Baroque multi-pane window with pale sandstone sill/hood, crisp white 6-pane cross-frame and night-lit reflective glass (kind 3)
+  const shopSeeds=[0.07,0.16,0.28,0.39,0.48,0.57,0.68,0.77,0.86,0.93]; let shopI=0;
+  const drawWin=(O, R, N, a, y0, w, h, shape, fl, seed, hood='', wk=4)=>{
+    const T=tileFor(O[0]+R[0]*a, O[1]+R[1]*a), hw=w/2, Q=(da,o,y)=>[O[0]+R[0]*(a+da)+N[0]*o, G0+y, O[1]+R[1]*(a+da)+N[1]*o];
+    const fn=[N[0],0,N[1]];
+    // sandstone sill + thin stone surround
+    facePoly(T, archPts(hw+0.12, y0-0.06, h+0.16, shape), (da,y)=>Q(da,0.06,y), fn, sand, wk);
+    quad(T, [Q(-hw-0.18,0.18,y0-0.14),Q(hw+0.18,0.18,y0-0.14),Q(hw+0.18,0.18,y0-0.01),Q(-hw-0.18,0.18,y0-0.01)], fn, sandL, wk, 0);
+    quad(T, [Q(-hw-0.18,0.02,y0-0.01),Q(hw+0.18,0.02,y0-0.01),Q(hw+0.18,0.18,y0-0.01),Q(-hw-0.18,0.18,y0-0.01)], [0,1,0], sandL, wk, 0);
+    // crisp white Baroque window frame + reflective/night-lit glass fan (kind 3)
+    facePoly(T, archPts(hw+0.04, y0, h+0.04, shape), (da,y)=>Q(da,0.10,y), fn, winW, wk);
+    const gp=archPts(hw-0.06, y0+0.06, h-0.11, shape), cy=y0+h/2, c3=Q(0,0.14,cy), spanY=Math.max(0.2, h-0.11);
+    const cv=T.vert(c3[0],c3[1],c3[2], N[0],0,N[1], pane, 2.0, fl*4+1.1, 4, 4, 3, seed, 10, 0);
+    const vs=gp.map(([da,dy])=>{ const q=Q(da,0.14,dy), u=clamp(2+da*0.45,0.5,3.5), hy=fl*4+clamp(0.45+(dy-y0-0.06)/spanY*1.32,0.42,1.82);
+      return T.vert(q[0],q[1],q[2], N[0],0,N[1], pane, u, hy, 4, 4, 3, seed, 10, 0); });
+    for (let i=0;i<vs.length;i++){ const j=(i+1)%vs.length, A=Q(gp[i][0],0.14,gp[i][1]), B=Q(gp[j][0],0.14,gp[j][1]);
+      const vn=faceN(c3[0],c3[1],c3[2], A[0],A[1],A[2], B[0],B[1],B[2]);
+      if (vn.x*N[0]+vn.z*N[1]>0) T.tri(cv,vs[i],vs[j]); else T.tri(cv,vs[j],vs[i]); }
+    // classic white Danish Baroque 6-pane cross-bars (central mullion + 2 transoms)
+    quad(T, [Q(-0.03,0.17,y0+0.04),Q(0.03,0.17,y0+0.04),Q(0.03,0.17,y0+h-0.04),Q(-0.03,0.17,y0+h-0.04)], fn, winW, wk, 0);
+    for (const f of [0.36, 0.70]){ const yt=y0+h*f;
+      quad(T, [Q(-hw+0.04,0.17,yt-0.026),Q(hw-0.04,0.17,yt-0.026),Q(hw-0.04,0.17,yt+0.026),Q(-hw+0.04,0.17,yt+0.026)], fn, winW, wk, 0); }
+    // sandstone classical pediment or lintel hood
+    if (hood==='tri'){
+      facePoly(T, [[-hw-0.28,y0+h+0.14],[hw+0.28,y0+h+0.14],[0,y0+h+0.68]], (da,y)=>Q(da,0.22,y), fn, sandL, wk);
+      facePoly(T, [[-hw-0.12,y0+h+0.22],[hw+0.12,y0+h+0.22],[0,y0+h+0.52]], (da,y)=>Q(da,0.25,y), fn, sand, wk);
+    } else if (hood==='flat'){
+      quad(T, [Q(-hw-0.24,0.22,y0+h+0.10),Q(hw+0.24,0.22,y0+h+0.10),Q(hw+0.24,0.22,y0+h+0.30),Q(-hw-0.24,0.22,y0+h+0.30)], fn, sandL, wk, 0);
+      quad(T, [Q(-hw-0.24,0.02,y0+h+0.30),Q(hw+0.24,0.02,y0+h+0.30),Q(hw+0.24,0.22,y0+h+0.30),Q(-hw-0.24,0.22,y0+h+0.30)], [0,1,0], sandL, wk, 0);
+    }
+  };
+  // Arched carriage gateway / palace portal (sandstone surround + dark arched oak gate)
+  const drawArch=(O, R, N, a, y0, w, h, wk=4)=>{
+    const T=tileFor(O[0]+R[0]*a, O[1]+R[1]*a), hw=w/2, Q=(da,o,y)=>[O[0]+R[0]*(a+da)+N[0]*o, G0+y, O[1]+R[1]*(a+da)+N[1]*o];
+    const fn=[N[0],0,N[1]];
+    facePoly(T, archPts(hw+0.42, y0, h+0.44, 'round'), (da,y)=>Q(da,0.12,y), fn, sandL, wk);
+    facePoly(T, archPts(hw+0.10, y0, h+0.10, 'round'), (da,y)=>Q(da,0.18,y), fn, sandD, wk);
+    facePoly(T, archPts(hw, y0, h, 'round'), (da,y)=>Q(da,0.21,y), fn, doorD, 19);
+    // keystone at crown
+    quad(T, [Q(-0.18,0.26,y0+h-0.06),Q(0.18,0.26,y0+h-0.06),Q(0.24,0.26,y0+h+0.50),Q(-0.24,0.26,y0+h+0.50)], fn, sandL, wk, 0);
+  };
+  // Roof dormer whose pitched roof runs strictly FRONT-TO-BACK along -N (closed cheeks & gable)
+  const drawDormer=(O, R, N, a, y0, w, h, seed, wk=4)=>{
+    const hw=w/2, d=2.5, Q2=(da,o)=>[O[0]+R[0]*(a+da)+N[0]*o, O[1]+R[1]*(a+da)+N[1]*o];
+    const F0=Q2(-hw,0), F1=Q2(hw,0), B1=Q2(hw,-d), B0=Q2(-hw,-d);
+    const T=tileFor((F0[0]+F1[0])/2, (F0[1]+F1[1])/2);
+    wallQ(F0, F1, N, y0, y0+h, sand, wk);
+    wallQ(F1, B1, R, y0, y0+h, tileL, 12);
+    wallQ(B0, F0, [-R[0],-R[1]], y0, y0+h, tileL, 12);
+    wallQ(B1, B0, [-N[0],-N[1]], y0, y0+h, tileL, 12);
+    // ridgeRoof eaves run along A->B (right cheek front->back) and D->C (left cheek front->back) -> ridge runs front-to-back!
+    const A=Q2(hw+0.08, 0.08), B=Q2(hw+0.08, -d), C=Q2(-hw-0.08, -d), D=Q2(-hw-0.08, 0.08);
+    ridgeRoof(A, B, C, D, y0+h, y0+h+0.55, tileL, 12, 0, 0, sandL);
+    drawWin(O, R, N, a, y0+0.12, w-0.36, h-0.26, 'rect', 4, seed, '', wk);
+  };
+  // Standard 3-storey Baroque window bay column along wall plane (O, R, N)
+  const bay3=(O, R, N, a, sd, wk=4, hood1='flat')=>{
+    drawWin(O, R, N, a, 1.45, 1.42, 2.85, 'rect', 0, shopSeeds[shopI++%shopSeeds.length], '', wk);
+    drawWin(O, R, N, a, 5.65, 1.46, 3.25, 'rect', 1, sd+0.13, hood1, wk);
+    drawWin(O, R, N, a, 10.18, 1.40, 2.80, 'rect', 2, sd+0.29, '', wk);
+  };
+  const mould3=(A, B, N, wk=4)=>{
+    band(A, B, N, 0.0, 1.15, 0.14, sandD, wk, true);          // sandstone plinth
+    band(A, B, N, 4.92, 5.30, 0.24, sandL, wk, true);         // 1st-floor string course
+    band(A, B, N, 9.52, 9.84, 0.18, sand, wk, true);          // 2nd-floor string course
+    band(A, B, N, 13.88, 14.56, 0.44, sandL, wk, true);       // grand eaves cornice
+  };
+
+  // ==================== 1. SOLID GROUND-UP BRICK WALLS (4 WINGS + 2 CORNER PAVILIONS, OPEN COURTYARD!) ====================
+  // Exact BBR coordinates: s=0..49.30, t=0..59.26; courtyard hole s=8.75..40.42, t=17.42..51.68 (left OPEN in H2!).
+  // Kongens Nytorv front & forecourt returns use kind 13 (floodlit); Nyhavn, south, east & courtyard use kind 4 (un-floodlit).
+  const yE=14.55, yPav=14.65, yEf=10.55, yEc=11.45;
+  // West front (kind 13): NW pav front + inner return, recessed main front, SW pav inner return + front
+  wallQ(XZ(0,0), XZ(8.90,0), nW, 0, yPav, brick, 13);
+  wallQ(XZ(8.90,0), XZ(8.90,4.65), nS, 0, yPav, brick, 13);
+  wallQ(XZ(8.90,4.65), XZ(40.40,4.65), nW, 0, yE, brick, 13);
+  wallQ(XZ(40.40,4.65), XZ(40.40,0), nN, 0, yPav, brick, 13);
+  wallQ(XZ(40.40,0), XZ(49.30,0), nW, 0, yPav, brick, 13);
+  // Continuous Nyhavn north wall, South outer wall & North/South wing east end walls (kind 4 -> zero night seam!)
+  wallQ(XZ(0,0), XZ(0,59.26), nN, 0, yE, brick, 4);
+  wallQ(XZ(49.30,0), XZ(49.30,59.30), nS, 0, yE, brick, 4);
+  wallQ(XZ(0,59.26), XZ(8.75,59.26), nE, 0, yE, brick, 4);
+  wallQ(XZ(40.42,59.30), XZ(49.30,59.30), nE, 0, yE, brick, 4);
+  // Courtyard walls of West, North & South wings (kind 4)
+  wallQ(XZ(8.75,17.42), XZ(40.42,17.42), nE, 0, yE, brick, 4);
+  wallQ(XZ(8.75,17.42), XZ(8.75,59.26), nS, 0, yE, brick, 4);
+  wallQ(XZ(40.42,17.42), XZ(40.42,59.30), nN, 0, yE, brick, 4);
+  // East (rear) wing outer & courtyard walls: lower flanking wings (10.55 m) + central copper pavilion (11.45 m)
+  for (const [sa,sb,yh,ta,tb] of [[8.75,19.0,yEf,51.68,58.85],[30.2,40.42,yEf,51.68,58.85],[19.0,30.2,yEc,51.55,58.95]]){
+    wallQ(XZ(sa,ta), XZ(sb,ta), nW, 0, yh, brick, 4);
+    wallQ(XZ(sa,tb), XZ(sb,tb), nE, 0, yh, brick, 4);
+    wallQ(XZ(sa,ta), XZ(sa,tb), nN, 0, yh, brick, 4);
+    wallQ(XZ(sb,ta), XZ(sb,tb), nS, 0, yh, brick, 4);
+    cap(tileFor(...XZ((sa+sb)/2,55)), [ring([XZ(sa,ta),XZ(sb,ta),XZ(sb,tb),XZ(sa,tb)])], G0+yh, tileD, 12, 0);
+  }
+  // Closed eave lids on West, North, South wings & NW/SW pavilions so nothing ever looks hollow from below
+  for (const pts of [
+    [XZ(0,0),XZ(8.9,0),XZ(8.9,4.7),XZ(0,4.7)], [XZ(40.4,0),XZ(49.3,0),XZ(49.3,4.7),XZ(40.4,4.7)],
+    [XZ(0,4.65),XZ(49.3,4.65),XZ(49.3,17.42),XZ(0,17.42)],
+    [XZ(0,17.42),XZ(8.75,17.42),XZ(8.75,59.26),XZ(0,59.26)],
+    [XZ(40.42,17.42),XZ(49.3,17.42),XZ(49.3,59.30),XZ(40.42,59.30)],
+  ]) cap(T0, [ring(pts)], G0+yE, tileD, 12, 0);
+
+  // Write solid wings into H2 collision raster — leaving courtyard [8.75..40.42] x [17.42..51.68] 100% OPEN!
+  setCol(ring([XZ(0,0),XZ(8.9,0),XZ(8.9,4.7),XZ(0,4.7)]), 15.45);
+  setCol(ring([XZ(40.4,0),XZ(49.3,0),XZ(49.3,4.7),XZ(40.4,4.7)]), 15.45);
+  setCol(ring([XZ(0,4.65),XZ(49.3,4.65),XZ(49.3,17.42),XZ(0,17.42)]), 16.5);
+  setCol(ring([XZ(2.5,7.4),XZ(46.8,7.4),XZ(46.8,14.4),XZ(2.5,14.4)]), 18.92);
+  setCol(ring([XZ(0,17.42),XZ(8.75,17.42),XZ(8.75,59.26),XZ(0,59.26)]), 16.5);
+  setCol(ring([XZ(1.8,14.0),XZ(6.8,14.0),XZ(6.8,56.5),XZ(1.8,56.5)]), 18.88);
+  setCol(ring([XZ(40.42,17.42),XZ(49.3,17.42),XZ(49.3,59.30),XZ(40.42,59.30)]), 16.5);
+  setCol(ring([XZ(42.5,14.0),XZ(47.4,14.0),XZ(47.4,56.5),XZ(42.5,56.5)]), 18.92);
+  setCol(ring([XZ(8.75,51.68),XZ(40.42,51.68),XZ(40.42,58.85),XZ(8.75,58.85)]), 13.1);
+  setCol(ring([XZ(19.0,51.55),XZ(30.2,51.55),XZ(30.2,58.95),XZ(19.0,58.95)]), 13.25);
+
+  // ==================== 2. KONGENS NYTORV FRONT: PORTAL, BALCONY, PILASTERS, BALUSTRADES & 15 BAYS ====================
+  {
+    const sC=24.65;
+    // Mouldings across NW pav, forecourt returns, main front & SW pav
+    for (const [A,B,N] of [
+      [XZ(0,0),XZ(8.90,0),nW], [XZ(8.90,0),XZ(8.90,4.65),nS],
+      [XZ(8.90,4.65),XZ(40.40,4.65),nW],
+      [XZ(40.40,4.65),XZ(40.40,0),nN], [XZ(40.40,0),XZ(49.30,0),nW],
+    ]) mould3(A, B, N, 13);
+    // Corner sandstone quoins/pilasters on both projecting pavilions
+    for (const ps of [0.22, 8.68, 40.62, 49.08]) cbox(ps-0.24, ps+0.24, -0.10, 0.20, 1.15, 13.9, sandL, 13);
+    // NW & SW pavilion front (2 bays each) + inner forecourt returns (1 bay each)
+    const Ow=XZ(0, 0), Rw=[ux, uz];
+    for (const [bi, bs] of [[0,2.55],[1,6.35],[13,42.95],[14,46.75]]) bay3(Ow, Rw, nW, bs, 0.11+bi*0.17, 13, 'tri');
+    bay3(XZ(8.90,0), [vx,vz], nS, 2.35, 0.37, 13, 'flat');
+    bay3(XZ(40.40,4.65), [-vx,-vz], nN, 2.35, 0.59, 13, 'flat');
+    // Pierced pale sandstone roof balustrades wrapping all 3 exposed sides of both NW & SW copper corner pavilions
+    for (const [sa,sb] of [[0,8.90],[40.40,49.30]]){
+      cbox(sa-0.06, sb+0.06, -0.14, 0.14, 15.22, 15.38, sandL, 13, true);
+      for (let k=0;k<=10;k++){ const ps=sa+0.2+(sb-sa-0.4)*k/10; cbox(ps-0.08,ps+0.08,-0.10,0.10,14.56,15.22,sand,13); }
+      for (const ps of [sa+0.15, sb-0.15]) cbox(ps-0.22,ps+0.22,-0.18,0.18,14.56,15.52,sandL,13);
+      // side balustrades along BOTH inner return (kind 13) and outer Nyhavn/South side (kind 4)
+      for (const [sr, bk] of [[sa<10 ? sb : sa, 13], [sa<10 ? sa : sb, 4]]){
+        cbox(sr-0.14, sr+0.14, -0.06, 4.70, 15.22, 15.38, sandL, bk, true);
+        for (let k=1;k<6;k++){ const pt=4.65*k/6; cbox(sr-0.08,sr+0.08,pt-0.08,pt+0.08,14.56,15.22,sand,bk); }
+      }
+    }
+    // Recessed 11-bay central front (t=4.65): 4 flanking bays each side + 3-bay central risalit (s=20.3..29.0)
+    const Om=XZ(0, 4.65);
+    for (const [k, bs] of [[2,10.35],[3,13.15],[4,15.95],[5,18.75],[9,30.55],[10,33.35],[11,36.15],[12,38.95]])
+      bay3(Om, Rw, nW, bs, 0.15+k*0.13, 13, 'flat');
+    // 3-bay central risalit projecting 0.35 m forward (t=4.30..4.68) with 4 giant Corinthian sandstone pilasters
+    cbox(20.3, 29.0, 4.30, 4.70, 0, 14.55, brick, 13);
+    mould3(XZ(20.3,4.30), XZ(29.0,4.30), nW, 13);
+    mould3(XZ(20.3,4.30), XZ(20.3,4.65), nN, 13); mould3(XZ(29.0,4.30), XZ(29.0,4.65), nS, 13);   // and round its sides
+    const Or=XZ(0, 4.30);
+    for (const ps of [20.6, 23.25, 26.05, 28.7]) cbox(ps-0.28, ps+0.28, 4.08, 4.34, 5.25, 13.95, sandL, 13);
+    // Flanking bays of central risalit (3 storeys) + upper 2 floors of central bay
+    for (const [bi, bs] of [[6,21.92],[8,27.38]]) bay3(Or, Rw, nW, bs, 0.41+bi*0.19, 13, 'tri');
+    drawWin(Or, Rw, nW, sC, 5.65, 1.64, 3.35, 'round', 1, 0.27, 'tri', 13);
+    drawWin(Or, Rw, nW, sC, 10.18, 1.52, 2.85, 'rect', 2, 0.61, 'flat', 13);
+    // Grand central arched sandstone Doric portal + paired columns + piano nobile balcony (s=22.4..26.9, t=3.2..4.3)
+    drawArch(Or, Rw, nW, sC, 0.0, 2.15, 4.15, 13);
+    for (const ds of [-1.85, -1.35, 1.35, 1.85]){
+      const [cx,cz]=XZ(sC+ds, 3.65);
+      box(T0, cx, cz, ang, 0.24, 0.24, G0, G0+0.85, sandD, 13);
+      cyl(T0, cx, cz, 0.19, G0+0.85, G0+4.80, 10, sandL, 13);
+      box(T0, cx, cz, ang, 0.24, 0.24, G0+4.80, G0+4.98, sandL, 13);
+    }
+    cbox(sC-2.25, sC+2.25, 3.25, 4.35, 4.92, 5.34, sandL, 13, true);          // balcony slab
+    cbox(sC-2.28, sC+2.28, 3.22, 3.44, 6.08, 6.24, sandL, 13, true);          // stone balcony coping
+    for (let k=0;k<=10;k++){ const bs=sC-2.1+4.2*k/10; cbox(bs-0.06,bs+0.06,3.26,3.40,5.34,6.08,sand,13); }
+    for (const bs of [sC-2.18, sC+2.18]) cbox(bs-0.14,bs+0.14,3.22,4.32,5.34,6.26,sandL,13);
+    // Gilded royal monogram medallion above the central portal cornice
+    { const [gx,gz]=XZ(sC, 3.20); ball(T0, gx, G0+5.72, gz, 0.26, gold, 14, 8); }
+    // Central sandstone roof balustrade & crest above central risalit + central flagpole (visible in oblique photo!)
+    cbox(20.2, 29.1, 4.18, 4.46, 15.25, 15.44, sandL, 13, true);
+    for (let k=0;k<=12;k++){ const ps=20.4+8.5*k/12; cbox(ps-0.08,ps+0.08,4.22,4.42,14.56,15.25,sand,13); }
+    facePoly(T0, [[-2.0,15.42],[2.0,15.42],[0,16.55]], (ds,y)=>P(sC+ds, 4.24, y), [nW[0],0,nW[1]], sandL, 13);
+    // closed pitched roof backing behind central sandstone pediment so it is solid from above and behind
+    quad(T0, [P(sC-2.0,4.24,15.42),P(sC-2.0,7.2,15.42),P(sC,7.2,16.55),P(sC,4.24,16.55)], [-ux*0.5,0.85,-uz*0.5], tile, 12, 0);
+    quad(T0, [P(sC+2.0,4.24,15.42),P(sC+2.0,7.2,15.42),P(sC,7.2,16.55),P(sC,4.24,16.55)], [ux*0.5,0.85,uz*0.5], tile, 12, 0);
+    { const [fx,fz]=XZ(sC, 5.2);
+      cyl(T0, fx, fz, 0.06, G0+14.5, G0+21.6, 6, sandL, 19);
+      quad(T0, [P(sC,5.2,20.1),P(sC+1.9,5.5,20.3),P(sC+1.9,5.5,21.35),P(sC,5.2,21.4)], [nW[0],0,nW[1]], [200,36,42], 19, 0);
+      quad(T0, [P(sC,5.2,20.1),P(sC+1.9,5.5,20.3),P(sC+1.9,5.5,21.35),P(sC,5.2,21.4)], [nE[0],0,nE[1]], [200,36,42], 19, 0); }
+  }
+
+  // ==================== 3. NYHAVN NORTH WING, SOUTH OUTER WALL & EAST END WALLS (ALL WINDOWED, kind 4) ====================
+  {
+    // Nyhavn North wall (s=0, t=0..59.26): 2 pavilion bays + 15 main wing bays with central Nyhavn arched portal at t=34.8
+    const On=XZ(0, 0), Rn=[vx, vz];
+    mould3(XZ(0,0), XZ(0,59.26), nN, 4);
+    for (const [k, bt] of [[0,2.35],[1,6.15]]) bay3(On, Rn, nN, bt, 0.19+k*0.17, 4, 'flat');
+    for (let k=0;k<15;k++){
+      const bt=10.4 + k*3.34;
+      if (k===7){ // central Nyhavn arched carriage portal (matching BBR out[29..33])
+        drawArch(On, Rn, nN, bt, 0.0, 2.20, 4.10, 4);
+        drawWin(On, Rn, nN, bt, 5.65, 1.50, 3.25, 'rect', 1, 0.53, 'tri', 4);
+        drawWin(On, Rn, nN, bt, 10.18, 1.42, 2.80, 'rect', 2, 0.71, '', 4);
+      } else bay3(On, Rn, nN, bt, 0.13+k*0.11, 4, k===6||k===8 ? 'flat' : '');
+    }
+    // South outer wall (s=49.30, t=18..59.30, visible above/behind Harsdorffs Hus & rear garden!)
+    const Os=XZ(49.30, 59.30), Rs=[-vx, -vz];
+    mould3(XZ(49.30,0), XZ(49.30,59.30), nS, 4);
+    for (let k=0;k<12;k++){ const a=2.1+k*3.32; bay3(Os, Rs, nS, a, 0.23+k*0.13, 4, ''); }
+    // East gable end walls of North & South wings (t=59.26, facing Kunsthal court — visible in charlottenborg_back!)
+    mould3(XZ(0,59.26), XZ(8.75,59.26), nE, 4);
+    mould3(XZ(40.42,59.30), XZ(49.30,59.30), nE, 4);
+    { // NE east end: arched ground gateway + 2 bays upper
+      const One=XZ(8.75, 59.26), Rne=[-ux, -uz];
+      drawArch(One, Rne, nE, 2.45, 0.0, 1.85, 3.85, 4);
+      drawWin(One, Rne, nE, 6.25, 1.45, 1.42, 2.85, 'rect', 0, 0.42, '', 4);
+      for (const a of [2.45, 6.25]){
+        drawWin(One, Rne, nE, a, 5.65, 1.44, 3.20, 'rect', 1, 0.31+a*0.07, 'flat', 4);
+        drawWin(One, Rne, nE, a, 10.18, 1.38, 2.75, 'rect', 2, 0.61+a*0.07, '', 4);
+      }
+    }
+    { // SE east end: 2 full bays × 3 storeys
+      const Ose=XZ(49.30, 59.30), Rse=[-ux, -uz];
+      for (const a of [2.55, 6.35]) bay3(Ose, Rse, nE, a, 0.44+a*0.09, 4, 'flat');
+    }
+  }
+
+  // ==================== 4. COURTYARD FACADES (WEST, NORTH & SOUTH INNER WALLS — ZERO BLANK WALLS!) ====================
+  {
+    // West courtyard face (t=17.42, s=8.75..40.42): 11 bays × 3 storeys + central arched carriage gateway (s=24.65)
+    mould3(XZ(8.75,17.42), XZ(40.42,17.42), nE, 4);
+    const Ocw=XZ(40.42, 17.42), Rcw=[-ux, -uz];
+    for (let k=0;k<11;k++){
+      const a=1.55+k*2.86;
+      if (k===5){
+        drawArch(Ocw, Rcw, nE, a, 0.0, 2.25, 4.15, 4);
+        drawWin(Ocw, Rcw, nE, a, 5.65, 1.52, 3.25, 'rect', 1, 0.37, 'tri', 4);
+        drawWin(Ocw, Rcw, nE, a, 10.18, 1.42, 2.80, 'rect', 2, 0.73, '', 4);
+      } else bay3(Ocw, Rcw, nE, a, 0.17+k*0.13, 4, '');
+    }
+    // North courtyard face (s=8.75, t=17.42..51.68): 11 bays × 3 storeys + central arched doorway
+    mould3(XZ(8.75,17.42), XZ(8.75,59.26), nS, 4);      // on past the lower east wing to the corner
+    const Ocn=XZ(8.75, 51.68), Rcn=[-vx, -vz];
+    for (let k=0;k<11;k++){
+      const a=1.8+k*3.06;
+      if (k===5){
+        drawArch(Ocn, Rcn, nS, a, 0.0, 2.05, 3.95, 4);
+        drawWin(Ocn, Rcn, nS, a, 5.65, 1.48, 3.25, 'rect', 1, 0.51, 'flat', 4);
+        drawWin(Ocn, Rcn, nS, a, 10.18, 1.40, 2.80, 'rect', 2, 0.83, '', 4);
+      } else bay3(Ocn, Rcn, nS, a, 0.21+k*0.11, 4, '');
+    }
+    // South courtyard face (s=40.42, t=17.42..51.68): 11 bays × 3 storeys + central arched doorway
+    mould3(XZ(40.42,17.42), XZ(40.42,59.30), nN, 4);
+    const Ocs=XZ(40.42, 17.42), Rcs=[vx, vz];
+    for (let k=0;k<11;k++){
+      const a=1.8+k*3.06;
+      if (k===5){
+        drawArch(Ocs, Rcs, nN, a, 0.0, 2.05, 3.95, 4);
+        drawWin(Ocs, Rcs, nN, a, 5.65, 1.48, 3.25, 'rect', 1, 0.43, 'flat', 4);
+        drawWin(Ocs, Rcs, nN, a, 10.18, 1.40, 2.80, 'rect', 2, 0.67, '', 4);
+      } else bay3(Ocs, Rcs, nN, a, 0.29+k*0.13, 4, '');
+    }
+  }
+
+  // ==================== 5. EAST (REAR) WING: TUSCAN ARCADE, FLANKING BAYS & BAROQUE COPPER PAVILION ====================
+  {
+    const sC=24.6;
+    // Draw BOTH courtyard face (t=51.68, normal nW) and east garden/Kunsthal face (t=58.85, normal nE)
+    for (const [isEast, tf, tc, N, R] of [
+      [false, 51.68, 51.55, nW, [ux, uz]],
+      [true,  58.85, 58.95, nE, [-ux, -uz]],
+    ]){
+      // Flanking wing mouldings & 3 tall 2-storey bays on each side (s=8.75..19.0 and 30.2..40.42)
+      for (const [sa,sb] of [[8.75,19.0],[30.2,40.42]]){
+        band(XZ(sa,tf), XZ(sb,tf), N, 0.0, 0.95, 0.14, sandD, 4);
+        band(XZ(sa,tf), XZ(sb,tf), N, 4.78, 5.12, 0.22, sandL, 4);
+        band(XZ(sa,tf), XZ(sb,tf), N, 9.95, 10.55, 0.36, sandL, 4);
+        const O=isEast ? XZ(sb,tf) : XZ(sa,tf);
+        for (let k=0;k<3;k++){
+          const a=1.75+k*3.35, sd=0.19+k*0.17+(sa>25?0.4:0)+(isEast?0.2:0);
+          drawWin(O, R, N, a, 1.25, 1.46, 3.05, 'rect', 0, shopSeeds[shopI++%shopSeeds.length], '', 4);
+          drawWin(O, R, N, a, 5.55, 1.50, 3.45, 'rect', 1, sd, 'flat', 4);
+        }
+      }
+      // Central 3-bay pavilion (s=19.0..30.2, y=0..11.45): pale sandstone Tuscan ground arcade + pilasters + triangular pediment!
+      band(XZ(19.0,tc), XZ(30.2,tc), N, 0.0, 4.92, 0.14, sand, 4);             // sandstone ground-floor arcade wall
+      band(XZ(19.0,tc), XZ(30.2,tc), N, 4.82, 5.26, 0.30, sandL, 4);           // arcade entablature
+      band(XZ(19.0,tc), XZ(30.2,tc), N, 10.85, 11.46, 0.42, sandL, 4);         // pavilion eaves cornice
+      const Oc=isEast ? XZ(30.2,tc) : XZ(19.0,tc);
+      const Og=[Oc[0]+N[0]*0.14, Oc[1]+N[1]*0.14];                             // ground arcade plane proud of sandstone base (zero z-fighting!)
+      // 4 sandstone pilasters across the 3-bay pavilion
+      for (const ds of [0.35, 3.72, 7.48, 10.85]){
+        const ps=isEast ? 30.2-ds : 19.0+ds, oSign=isEast ? 1 : -1;
+        cbox(ps-0.26, ps+0.26, Math.min(tc, tc+oSign*0.26), Math.max(tc, tc+oSign*0.26), 0.0, 11.0, sandL, 4);
+      }
+      // Ground-floor 3-bay Tuscan arcade (central vaulted arch + two flanking arches) & upper piano nobile tall windows
+      for (const [k, a] of [[0,2.04],[1,5.60],[2,9.16]]){
+        if (k===1) drawArch(Og, R, N, a, 0.0, 2.30, 4.10, 4);
+        else drawWin(Og, R, N, a, 0.25, 2.05, 3.85, 'round', 0, shopSeeds[shopI++%shopSeeds.length], '', 4);
+        drawWin(Oc, R, N, a, 5.65, 1.56, 3.75, 'round', 1, 0.33+k*0.19+(isEast?0.1:0), k===1 ? 'tri' : 'flat', 4);
+      }
+      // Crisp triangular sandstone pediment above the central pavilion eaves (y=11.42..12.85) with closed copper backing
+      const [px,pz]=XZ(sC, tc+(isEast?0.12:-0.12)), tBack=tc+(isEast?-1.8:1.8);
+      facePoly(T0, [[-4.2,11.42],[4.2,11.42],[0,12.85]], (da,y)=>[px+R[0]*da, G0+y, pz+R[1]*da], [N[0],0,N[1]], sandL, 4);
+      facePoly(T0, [[-3.3,11.55],[3.3,11.55],[0,12.55]], (da,y)=>[px+R[0]*da, G0+y, pz+R[1]*da], [N[0],0,N[1]], sand, 4);
+      quad(T0, [P(sC-4.2,tc+(isEast?0.10:-0.10),11.42),P(sC-4.2,tBack,11.42),P(sC,tBack,12.85),P(sC,tc+(isEast?0.10:-0.10),12.85)], [-ux*0.5,0.85,-uz*0.5], cop, 12, 0);
+      quad(T0, [P(sC+4.2,tc+(isEast?0.10:-0.10),11.42),P(sC+4.2,tBack,11.42),P(sC,tBack,12.85),P(sC,tc+(isEast?0.10:-0.10),12.85)], [ux*0.5,0.85,uz*0.5], cop, 12, 0);
+    }
+  }
+
+  // ==================== 6. CLOSED PITCHED ROOFS, GREEN COPPER PAVILIONS, DORMERS & CHIMNEYS (ALL kind 12!) ====================
+  {
+    // 6a. Main U-shaped 3-wing steep dark charcoal pantile roof (West + North + South): 8 closed faces sharing 4 exact ridge points!
+    const yR=18.92;
+    const RNW=P(4.35, 10.85, yR), RSW=P(44.85, 10.85, yR), RNE=P(4.35, 55.20, yR), RSE=P(44.85, 55.20, yR);
+    const rq=(pts)=>quad(tileFor((pts[0][0]+pts[2][0])/2, (pts[0][2]+pts[2][2])/2), pts, [0,1,0], tile, 12, 0);
+    // West front slope & West courtyard slope
+    rq([P(0,4.65,yE), P(49.30,4.65,yE), RSW, RNW]);
+    rq([P(8.75,17.42,yE), P(40.42,17.42,yE), RSW, RNW]);
+    // North (Nyhavn) outer slope, inner courtyard slope & east hip
+    rq([P(0,4.65,yE), P(0,59.26,yE), RNE, RNW]);
+    rq([P(8.75,17.42,yE), P(8.75,59.26,yE), RNE, RNW]);
+    rq([P(0,59.26,yE), P(8.75,59.26,yE), RNE, RNE]);
+    // South outer slope, inner courtyard slope & east hip
+    rq([P(49.30,4.65,yE), P(49.30,59.30,yE), RSE, RSW]);
+    rq([P(40.42,17.42,yE), P(40.42,59.30,yE), RSE, RSW]);
+    rq([P(40.42,59.30,yE), P(49.30,59.30,yE), RSE, RSE]);
+
+    // 6b. NW & SW projecting low-pitched green copper hip roofs (14.65->15.45 m, embedded back to t=5.6 into main roof — zero gap!)
+    for (const [sa,sb] of [[0.0,8.90],[40.40,49.30]]){
+      const sm=(sa+sb)/2, T=tileFor(...XZ(sm, 2.5));
+      const R0=P(sm, 2.6, 15.45), R1=P(sm, 5.8, 15.45);
+      quad(T, [P(sa,0,yPav), P(sb,0,yPav), R0, R0], [0,1,0], cop, 12, 0);
+      quad(T, [P(sa,0,yPav), P(sa,5.8,yPav), R1, R0], [0,1,0], cop, 12, 0);
+      quad(T, [P(sb,0,yPav), P(sb,5.8,yPav), R1, R0], [0,1,0], cop, 12, 0);
+      quad(T, [P(sa,5.8,yPav), P(sb,5.8,yPav), R1, R1], [0,1,0], cop, 12, 0);
+    }
+
+    // 6c. East (rear) flanking dark charcoal pantile roofs (10.55->13.10 m, hipped toward central copper pavilion, tucked into N/S wings!)
+    ridgeRoof(XZ(8.75,51.68), XZ(19.0,51.68), XZ(19.0,58.85), XZ(8.75,58.85), yEf, 13.10, tile, 12, 0, 2.2, brick);
+    ridgeRoof(XZ(30.2,51.68), XZ(40.42,51.68), XZ(40.42,58.85), XZ(30.2,58.85), yEf, 13.10, tile, 12, 2.2, 0, brick);
+
+    // 6d. East central 3-bay green copper curved Baroque pavilion roof & octagonal cupola (all copper kind 12 -> zero night glow!)
+    {
+      const Te=tileFor(...XZ(24.6, 55.2));
+      const tiers=[
+        [19.0, 30.2, 51.55, 58.95, 11.45],
+        [19.9, 29.3, 52.35, 58.15, 12.55],
+        [21.2, 28.0, 53.45, 57.05, 13.20],
+      ];
+      for (let k=0;k+1<tiers.length;k++){
+        const [a0,b0,c0,d0,y0]=tiers[k], [a1,b1,c1,d1,y1]=tiers[k+1];
+        const B=[P(a0,c0,y0),P(b0,c0,y0),P(b0,d0,y0),P(a0,d0,y0)], U=[P(a1,c1,y1),P(b1,c1,y1),P(b1,d1,y1),P(a1,d1,y1)];
+        for (let e=0;e<4;e++){ const f=(e+1)%4; quad(Te, [B[e],B[f],U[f],U[e]], [0,1,0], k===0 ? cop : copL, 12, 0); }
+      }
+      const [at,bt,ct,dt,yt]=tiers[tiers.length-1];
+      quad(Te, [P(at,ct,yt),P(bt,ct,yt),P(bt,dt,yt),P(at,dt,yt)], [0,1,0], copD, 12, 0);
+      // Central Baroque lantern drum + curved ogee green copper cupola (DSM peak 17.08 m) + gilt finial
+      const [cx,cz]=XZ(24.6, 55.1);
+      cyl(Te, cx, cz, 1.55, G0+13.10, G0+14.45, 8, sandL, 4, ang);
+      for (let k=0;k<8;k++){ const a=ang+(k+0.5)*Math.PI/4, r=1.45;
+        opening(Te, cx+Math.cos(a)*r, G0+13.30, cz+Math.sin(a)*r, Math.cos(a), Math.sin(a), 0.55, 0.95, true, sandL, pane); }
+      cyl(Te, cx, cz, 1.72, G0+14.38, G0+14.56, 8, copL, 12, ang);
+      lathe(Te, cx, cz, [[1.68,G0+14.56],[1.42,G0+15.25],[0.92,G0+15.95],[0.45,G0+16.55],[0.18,G0+16.95]], 12, cop, 12, ang);
+      ball(Te, cx, G0+17.15, cz, 0.22, gold, 14, 6);
+      cyl(Te, cx, cz, 0.04, G0+17.30, G0+18.25, 6, gold, 14);
+      solid(cx, cz, 1.75, G0+17.1);
+    }
+
+    // 6e. Crisp roof dormers on ALL wings (every dormer roof runs strictly FRONT-TO-BACK!)
+    // West front slope (6 dormers: 3 north + 3 south of central flagpole)
+    for (const [k, bs] of [[0,11.0],[1,14.8],[2,18.6],[3,30.7],[4,34.5],[5,38.3]])
+      drawDormer(XZ(0, 5.55), [ux,uz], nW, bs, 15.10, 1.28, 1.55, 0.17+k*0.13, 13);
+    // West courtyard slope (4 dormers)
+    for (const [k, bs] of [[0,14.5],[1,20.8],[2,28.5],[3,34.8]])
+      drawDormer(XZ(40.42, 16.50), [-ux,-uz], nE, 40.42-bs, 15.10, 1.24, 1.50, 0.31+k*0.17, 4);
+    // North wing Nyhavn slope (7 dormers) & courtyard slope (6 dormers)
+    for (let k=0;k<7;k++) drawDormer(XZ(0.80, 0), [vx,vz], nN, 12.8+k*6.8, 15.15, 1.24, 1.50, 0.23+k*0.11, 4);
+    for (let k=0;k<6;k++) drawDormer(XZ(7.95, 59.26), [-vx,-vz], nS, 59.26-(19.5+k*6.1), 15.15, 1.20, 1.48, 0.41+k*0.13, 4);
+    // South wing courtyard slope (6 dormers) & outer south slope (6 dormers)
+    for (let k=0;k<6;k++) drawDormer(XZ(41.22, 0), [vx,vz], nN, 19.5+k*6.1, 15.15, 1.20, 1.48, 0.19+k*0.15, 4);
+    for (let k=0;k<6;k++) drawDormer(XZ(48.50, 59.30), [-vx,-vz], nS, 59.30-(18.0+k*6.4), 15.15, 1.20, 1.48, 0.37+k*0.11, 4);
+
+    // 6f. Pale plastered Baroque brick chimneys along the ridges (exact positions from 10 cm ortho & laser scan!)
+    const chim=(s, t, hTop)=>{
+      cbox(s-0.45, s+0.45, t-0.55, t+0.55, 17.6, hTop, sand, 4);
+      cbox(s-0.54, s+0.54, t-0.64, t+0.64, hTop-0.18, hTop+0.04, sandL, 4);
+    };
+    for (const bs of [6.0, 43.3]) chim(bs, 10.85, 20.4);                      // West ridge (DSM 20.3-20.5 m)
+    for (const bt of [19.5, 30.2, 40.8, 51.2]){ chim(4.35, bt, 20.1); chim(44.85, bt, 20.1); }
   }
 }
 // collision for a round landmark part: a column of radius r up to `top`

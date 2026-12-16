@@ -287,6 +287,14 @@ for (const h of HAND){
     ha.wall=96; ha.noFacade=true;
     hand.angleterre={ front:[54.09, -74.42, 67.98, -35.63], rings:ha.rings.map(r=>r.map(p=>[+p[0].toFixed(1), +p[1].toFixed(1)])) };
   }
+  // Charlottenborg Palace (Ewert Janssen & Lambert van Haven, 1672-83), Kongens Nytorv 1: Dutch Baroque red-brick
+  // quadrangle with sandstone dressings, projecting copper corner pavilions, open courtyard and rear copper-domed
+  // pavilion; hide its footprint record and chimneys (leaving neighbouring Harsdorffs Hus and Kunsthal untouched).
+  const ch=blds.find(b=>Math.abs(Math.abs(b.A)-2779)<150 && Math.hypot(b.cx-224.8, b.cz+17.0)<15);
+  if (ch){
+    ch.wall=96; ch.noFacade=true;
+    hand.charlottenborg={ nw:[208.88, -49.68], sw:[190.07, -4.11] };
+  }
   const sh=blds.find(b=>b.year===2007 && Math.abs(Math.abs(b.A)-6744)<300 && Math.hypot(b.cx-685, b.cz+33)<40);
   const sh2=blds.find(b=>b.year===2007 && Math.abs(Math.abs(b.A)-704)<60 && Math.hypot(b.cx-718.5, b.cz+17.6)<20);
   hand.glass=[];
