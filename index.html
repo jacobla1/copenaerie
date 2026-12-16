@@ -692,11 +692,15 @@ const cityMat = new THREE.ShaderMaterial({
 const cityDepth = new THREE.ShaderMaterial({ vertexShader:`void main(){ gl_Position=projectionMatrix*viewMatrix*modelMatrix*vec4(position,1.0); }`, fragmentShader:FS_DEPTH, side:THREE.DoubleSide });
 
 const groundMat = new THREE.ShaderMaterial({
-  uniforms: Object.assign({ uMap:{value:null}, uAO:{value:null}, uB:{value:new THREE.Vector4()} }, U),
+  uniforms: Object.assign({ uMap:{value:null}, uAO:{value:null}, uB:{value:new THREE.Vector4()},
+    uPit:{value:[0,1,2].map(()=>new THREE.Vector4())}, uPitA:{value:[0,1,2].map(()=>new THREE.Vector2(1,0))} }, U),
   extensions:{ derivatives:true },
   vertexShader: VS_WORLD,
   fragmentShader: COMMON + PHOTO + `uniform sampler2D uMap; uniform sampler2D uAO; uniform vec4 uB; varying vec3 vW;
+    uniform vec4 uPit[3]; uniform vec2 uPitA[3];   // the metro's stairwells: centre and half size, cos and sin of the angle
     void main(){
+      // cut out here, not in uMap: at about a metre to the pixel its edges would show beside the walls
+      for (int i=0;i<3;i++){ vec2 d = vW.xz - uPit[i].xy, a = uPitA[i]; if (abs(dot(d,a)) < uPit[i].z && abs(dot(d,vec2(-a.y,a.x))) < uPit[i].w) discard; }
       vec2 uv = (vW.xz - uB.xy)/(uB.zw - uB.xy);
       vec4 m = texture2D(uMap, uv);
       if (m.a < 0.5) discard;
@@ -2020,6 +2024,7 @@ function buildStreets(){
       const list=(bike?city.bikes:city.cars)||[];
       for(let i=0;i<list.length;i+=3){
         const x=list[i]/10,z=list[i+1]/10,a=list[i+2]/1000,ca=Math.cos(a),sa=Math.sin(a);
+        if(NYT.inPit(x,z)) continue;   // nothing parked over a metro stairwell
         const r=hash(bike?x*1.13+z*.77:x*.71+z*1.37), f=hash(r*9.1);
         const type=bike?(f<.07?5:4):f<.57?0:f<.89?1:f<.976?2:3;
         const palette=bike?frames:CAR_COLS, col=type===3?[31,36,43]:palette[Math.floor(r*palette.length)];
@@ -2667,18 +2672,31 @@ const NYT = (()=>{
   }
   const benches=ringPts(28.5, 20.4, 18, 0);
   const lamps=ringPts(38.0, 28.0, 16, 0.5);
-  // two sunken Kongens Nytorv Metro stairwell openings (cut out of groundMat like GEF.pool)
+  // three sunken Kongens Nytorv Metro stairwells, measured from the 10 cm aerial photo & laser scan:
+  // two 2019 Cityringen (M3/M4) granite-parapet entrances on the square + the 2002 M1/M2 glass-balustrade entrance by Danske Bank
   const stairs=[
-    { cx:78.5, cz:0.2, ang:1.33, len:12.6, wid:6.8, open:-1 },   // west entrance by Magasin du Nord (open to north)
-    { cx:162.5, cz:29.5, ang:1.20, len:11.5, wid:6.0, open:1 }, // south-east entrance by Det Kongelige Teater (open to south)
+    { cx:79.5,  cz:0.55,  ang:1.335, len:12.1, wid:6.45, open:-1, style:'granite', well:3.6, rails:2, totem:[83.7, 7.0, 1.335-Math.PI/2] },   // west entrance by Kongens Nytorv 21-23 (open north)
+    { cx:168.25,cz:28.25, ang:1.240, len:11.1, wid:4.95, open:1,  style:'granite', well:1.4, rails:1, totem:[167.0, 33.4, 1.240-Math.PI/2] }, // SE entrance by Det Kongelige Teater (open south)
+    { cx:94.1,  cz:132.8, ang:1.320, len:10.2, wid:4.40, open:1,  style:'glass',   well:1.8, rails:1, totem:[97.2, 138.0, 1.320-Math.PI/2] }, // M1/M2 south entrance by Danske Bank (open south)
   ];
-  const pits=stairs.map(s=>{
-    const ca=Math.cos(s.ang), sa=Math.sin(s.ang), hl=s.len/2-0.3, hw=s.wid/2-0.3;
-    const Q=(a,b)=>[s.cx+a*ca-b*sa, s.cz+a*sa+b*ca];
-    return new Float32Array([...Q(-hl,-hw),...Q(hl,-hw),...Q(hl,hw),...Q(-hl,hw)]);
+  // skip bikes/props that fall over a sunken metro stairwell
+  const inPit=(x, z)=>stairs.some(s=>{
+    const ca=Math.cos(s.ang), sa=Math.sin(s.ang), dx=x-s.cx, dz=z-s.cz;
+    return Math.abs(dx*ca+dz*sa)<s.len/2+1.45 && Math.abs(-dx*sa+dz*ca)<s.wid/2+1.2;
   });
   const lift={ x:83.3, z:19.0, a:-0.245, hl:2.95, hw:2.0, h:4.8 };   // the metro's glass lift tower, from the laser scan
-  return { cx, cz, ux, uz, wx, wz, at, uw, angW, trees, benches, lamps, stairs, pits, lift };
+  // M1/M2 surface structures in front of Magasin du Nord (Kongens Nytorv 13): 2 glass lifts & 4 glass pyramid skylights
+  const m1Lifts=[
+    { x:91.0,  z:71.5,  a:1.32, hl:1.8, hw:1.6, h:4.65 },
+    { x:103.0, z:113.8, a:1.32, hl:2.0, hw:1.75, h:4.55 },
+  ];
+  const pyramids=[
+    { x:93.6,  z:80.9,  a:1.32, s:3.5, h:2.30 },
+    { x:95.1,  z:86.2,  a:1.32, s:3.5, h:2.30 },
+    { x:99.5,  z:101.6, a:1.32, s:3.5, h:2.30 },
+    { x:101.0, z:107.0, a:1.32, s:3.5, h:2.30 },
+  ];
+  return { cx, cz, ux, uz, wx, wz, at, uw, angW, trees, benches, lamps, stairs, inPit, lift, m1Lifts, pyramids };
 })();
 function buildNytorv(c5){
   const { cx, cz, ux, uz, wx, wz, at, angW }=NYT;
@@ -2883,48 +2901,126 @@ function buildNytorv(c5){
     }
   }
 
-  // 11. Kongens Nytorv Metro entrances (sunken stairwells), lift tower & SE glass skylight
-  // the red M on its bar, standing at (x,z) facing both ways along angle a
-  const metroM=(t, x, z, a, y, w)=>{
+  // 11. Kongens Nytorv Metro entrances (sunken stairwells), lift towers, flush ventilation grilles & M1/M2 glass pyramids
+  // the red M on its bar, standing at (x,z) facing both ways along angle a; k=13 gives a soft ruby glow at night without white bloom
+  const metroM=(t, x, z, a, y, w, k=19)=>{
     const ca=Math.cos(a), sa=Math.sin(a), red=[206,26,36], Q=(u,v,o)=>[x+ca*u*w-sa*o, y+v*w, z+sa*u*w+ca*o];
-    box(t, x, z, a, w*0.5, 0.06, y, y+w*0.20, red, 19);
+    box(t, x, z, a, w*0.5, 0.06, y, y+w*0.20, red, k);
     for (const sd of [-1,1]){ const o=sd*0.05, want=[-sa*sd,0,ca*sd];
       for (const e of [-1,1]){
-        quad(t, [Q(e*0.34,0.20,o),Q(e*0.17,0.20,o),Q(e*0.10,0.80,o),Q(e*0.24,0.80,o)], want, red, 19, 0);
-        quad(t, [Q(e*0.24,0.80,o),Q(e*0.10,0.80,o),Q(0,0.34,o),Q(0,0.56,o)], want, red, 19, 0); } }
+        quad(t, [Q(e*0.34,0.20,o),Q(e*0.17,0.20,o),Q(e*0.10,0.80,o),Q(e*0.24,0.80,o)], want, red, k, 0);
+        quad(t, [Q(e*0.24,0.80,o),Q(e*0.10,0.80,o),Q(0,0.34,o),Q(0,0.56,o)], want, red, k, 0); } }
   };
+  // cantilevered dark-grey Copenhagen Metro M-totem pole (arm projects along angle a)
+  const metroTotem=(x, z, a)=>{
+    const t=tileFor(x,z), ca=Math.cos(a), sa=Math.sin(a), pole=[52,56,60], armL=0.92;
+    box(t, x, z, a, 0.09, 0.09, G0, G0+4.45, pole, 19);
+    // vertical white station-name band on both sides of the shaft
+    box(t, x, z, a, 0.095, 0.04, G0+1.55, G0+2.55, [212,214,216], 19);
+    // horizontal cantilevered arm + glowing ruby red 3D M perched on top
+    box(t, x+ca*armL*0.45, z+sa*armL*0.45, a, armL*0.55, 0.075, G0+4.32, G0+4.45, pole, 19);
+    metroM(t, x+ca*armL*0.52, z+sa*armL*0.52, a, G0+4.46, 0.94, 13);
+  };
+  // shared buffer for translucent glass panes (M1/M2 lifts, 4 glass pyramid skylights, M1/M2 stairwell glass balustrade)
+  const mPanes=[];
+  const addPaneTri=(A,B,C)=>mPanes.push(A[0],A[1],A[2], B[0],B[1],B[2], C[0],C[1],C[2]);
+  const addPaneQuad=(A,B,C,D)=>{ addPaneTri(A,B,C); addPaneTri(A,C,D); };
+  const sGran=[138,136,132], sGranL=[156,154,150], sGranD=[108,106,104], sStl=[186,190,194], sStlD=[104,110,116], sPort=[118,112,102], sDark=[48,50,54];
   for (const s of NYT.stairs){
-    const st=tileFor(s.cx,s.cz), ca=Math.cos(s.ang), sa=Math.sin(s.ang), hl=s.len/2, hw=s.wid/2, th=0.36;
+    const st=tileFor(s.cx,s.cz), ca=Math.cos(s.ang), sa=Math.sin(s.ang), hl=s.len/2, hw=s.wid/2, isG=s.style==='glass';
+    const th=isG ? 0.30 : 0.42, wIn=hw-th, yb=0.10, pH=isG ? 0.24 : 0.94;
+    const at2=(a,b)=>[s.cx+a*ca-b*sa, s.cz+a*sa+b*ca];
     const Q=(a,b,y)=>[s.cx+a*ca-b*sa, y, s.cz+a*sa+b*ca];
-    // U-shaped pale granite parapet walls (open at s.open end) + dark steel handrail
+    const sbox=(a,b,da,db,y0,y1,c,k=19)=>box(st, ...at2(a,b), s.ang, da, db, y0, y1, c, k);
+    // 1. The street ends under the middle of the walls, and under a granite sill at the open end
+    { const k=NYT.stairs.indexOf(s), U=groundMat.uniforms; U.uPit.value[k].set(s.cx, s.cz, hl-0.15, hw-0.15); U.uPitA.value[k].set(ca, sa); }
+    sbox(s.open*(hl+0.06), 0, 0.28, hw+0.02, G0-0.06, G0+0.018, sGranL, 19);                   // crisp granite threshold sill
+    // 2. Watertight solid granite floor slab (strictly above water y=0) + solid side walls down to pit floor
+    sbox(0, 0, hl+0.2, hw+0.1, 0.04, yb, [118,116,112], 19);
+    // warm lower well floor & cove lining near the portal catch soft amber light at night without turning black at dusk
+    sbox(-s.open*(hl-th-s.well/2), 0, s.well/2+0.2, wIn+0.02, yb-0.02, yb+0.015, sPort, 13);
     for (const sd of [-1,1]){
-      const bx=s.cx-sa*sd*(hw-th/2), bz=s.cz+ca*sd*(hw-th/2);
-      box(st, bx, bz, s.ang, hl, th/2, G0-1.7, G0+0.96, gran, 15);
-      box(st, bx, bz, s.ang, hl, 0.05, G0+0.96, G0+1.14, iron, 19);
+      sbox(0, sd*(hw-th/2), hl, th/2, 0.06, G0+pH, isG ? sGranD : sGran, 19);
+      if (isG) sbox(0, sd*(wIn+0.015), hl-th-0.04, 0.02, yb, G0+0.01, sDark, 19);              // dark inner pit lining on M1/M2 entrance
+      else sbox(-s.open*(hl-th-s.well/2), sd*(wIn+0.015), s.well/2+0.35, 0.02, yb, yb+0.78, sPort, 13); // soft night glow wash near portal
+      if (!isG){
+        sbox(0, sd*(hw-th/2), hl+0.01, th/2+0.01, G0+pH-0.05, G0+pH+0.02, sGranL, 19);         // coping slab
+        // slim raised brushed-stainless guardrail bar on short vertical posts along parapet top
+        sbox(0, sd*(hw-th/2), hl-0.04, 0.026, G0+1.11, G0+1.155, sStl, 19);
+        const np=Math.round(s.len/1.35);
+        for (let i=0;i<=np;i++) sbox(-hl+0.22+i*(s.len-0.44)/np, sd*(hw-th/2), 0.024, 0.024, G0+pH+0.01, G0+1.12, sStlD, 19);
+      } else {
+        // frameless glass balustrade + slim stainless handrail & vertical posts
+        const y0=G0+pH, y1=G0+1.04, vy=sd*(hw-th/2);
+        addPaneQuad(Q(-hl+0.08,vy,y0), Q(hl-0.08,vy,y0), Q(hl-0.08,vy,y1), Q(-hl+0.08,vy,y1));
+        sbox(0, vy, hl-0.04, 0.028, y1, y1+0.038, sStl, 19);
+        for (let i=0;i<=6;i++) sbox(-hl+0.12+i*(s.len-0.24)/6, vy, 0.024, 0.024, y0, y1, sStlD, 19);
+      }
     }
-    const ex=s.cx-ca*s.open*(hl-th/2), ez=s.cz-sa*s.open*(hl-th/2);
-    box(st, ex, ez, s.ang, th/2, hw, G0-1.7, G0+0.96, gran, 15);
-    box(st, ex, ez, s.ang, 0.05, hw, G0+0.96, G0+1.14, iron, 19);
-    // sunken stair pit floor and descending steps from open end toward closed end
-    const yb=0.35;
-    quad(st, [Q(-hl+th,-hw+th,yb),Q(hl-th,-hw+th,yb),Q(hl-th,hw-th,yb),Q(-hl+th,hw-th,yb)], [0,1,0], [46,48,50], 19, 0);
-    const NS=10;
-    for (let k=0;k<NS;k++){
-      const t0=k/NS, t1=(k+1)/NS, a0=s.open*(hl-0.2 - t0*(s.len-3.2)), a1=s.open*(hl-0.2 - t1*(s.len-3.2));
-      const y=G0 - t1*(G0-yb-0.1), w0=hw-th;
-      quad(st, [Q(a0,-w0,y),Q(a1,-w0,y),Q(a1,w0,y),Q(a0,w0,y)], [0,1,0], gran, 15, 0);
-      quad(st, [Q(a0,-w0,y),Q(a0,w0,y),Q(a0,w0,y+(G0-yb)/NS),Q(a0,-w0,y+(G0-yb)/NS)], [ca*s.open,0,sa*s.open], granD, 15, 0);
+    // 3. Closed back end: parapet/lintel wall + deep 3.6 m recessed underground concourse portal (closed on all 5 sides, soft warm night glow)
+    const pTop=G0-0.78, pLen=3.6, cEnd=-s.open*(hl-th/2), pMid=-s.open*(hl+pLen/2+0.08);
+    sbox(cEnd, 0, th/2, hw, pTop, G0+pH, isG ? sGranD : sGran, 19);
+    if (!isG){
+      sbox(cEnd, 0, th/2+0.01, hw+0.01, G0+pH-0.05, G0+pH+0.02, sGranL, 19);
+      sbox(cEnd, 0, 0.026, hw-th/2, G0+1.11, G0+1.155, sStl, 19);
+      const np=Math.max(3, Math.round(s.wid/1.35));
+      for (let i=0;i<=np;i++) sbox(cEnd, -wIn-0.1+i*(2*wIn+0.2)/np, 0.024, 0.024, G0+pH+0.01, G0+1.12, sStlD, 19);
+      // red 3D M emblem mounted on the interior granite back lintel facing the descending stairs
+      metroM(st, ...at2(-s.open*(hl-th-0.06), 0), s.ang+Math.PI/2, G0+0.10, 0.62, 13);
+    } else {
+      const y0=G0+pH, y1=G0+1.04;
+      addPaneQuad(Q(cEnd,-hw+th/2,y0), Q(cEnd,hw-th/2,y0), Q(cEnd,hw-th/2,y1), Q(cEnd,-hw+th/2,y1));
+      sbox(cEnd, 0, 0.028, hw-th/2, y1, y1+0.038, sStl, 19);
     }
-    // flat granite threshold strip across the open entrance so the ground cutout edge stays crisp
-    const tx=s.cx+ca*s.open*(hl+0.12), tz=s.cz+sa*s.open*(hl+0.12);
-    box(st, tx, tz, s.ang, 0.42, hw, G0-0.1, G0+0.03, gran, 15);
-    // slim sloped central stainless balustrade between stairs and escalators + the metro's red M on its pole
-    const sa0=s.open*(hl-0.4), sa1=s.open*(hl-s.len+3.0), rcol=[116,120,126];
-    quad(st, [Q(sa0,-0.08,G0+0.78),Q(sa1,-0.08,yb+0.78),Q(sa1,0.08,yb+0.78),Q(sa0,0.08,G0+0.78)], [0,1,0], rcol, 19, 0);
-    for (const sd of [-1,1]) quad(st, [Q(sa0,0.08*sd,G0),Q(sa1,0.08*sd,yb),Q(sa1,0.08*sd,yb+0.78),Q(sa0,0.08*sd,G0+0.78)], [-sa*sd,0,ca*sd], shade(rcol,0.85), 19, 0);
-    const [mx,mz]=Q(s.open*(hl+0.45), hw+0.45, 0).filter((_,i)=>i!==1);
-    box(st, mx, mz, s.ang, 0.09, 0.09, G0, G0+4.3, [76,80,84], 19);
-    metroM(st, mx, mz, s.ang+Math.PI/2, G0+4.3, 1.0);
+    // enclosed recessed underground concourse tunnel box behind the closed end (zero sky/holes/z-fighting)
+    sbox(pMid, 0, pLen/2+0.12, wIn+0.16, 0.04, yb, sPort, 13);                                 // portal floor
+    sbox(pMid, 0, pLen/2, wIn+0.16, pTop+0.02, G0-0.06, [66,64,62], 19);                       // portal ceiling (strictly behind lintel)
+    for (const sd of [-1,1]) sbox(pMid, sd*(wIn+0.15), pLen/2+0.12, 0.16, 0.04, pTop+0.04, sPort, 13); // portal side walls
+    sbox(-s.open*(hl+pLen+0.08), 0, 0.16, wIn+0.2, 0.04, pTop+0.04, [104,98,90], 13);          // portal back wall
+    // tucked narrow linear LED light recessed deep under the portal ceiling (never blooms white from above)
+    sbox(-s.open*(hl+0.95), 0, 0.04, wIn*0.65, pTop-0.06, pTop-0.01, [255,228,175], 18);
+    // 4. Solid granite steps in two flights + flat mid-landing (every step is a solid box down to pit floor -> zero gaps/slivers)
+    const uStart=s.open*(hl-0.12), uBot=-s.open*(hl-th-s.well), run=Math.abs(uStart-uBot);
+    const landL=1.45, flL=(run-landL)/2, yMid=(G0+yb)*0.5, N1=7, N2=7;
+    const stepDir=-s.open; // direction of descent along local u axis
+    for (let k=0;k<N1;k++){
+      const u0=uStart+stepDir*(k*flL/N1), u1=uStart+stepDir*((k+1)*flL/N1);
+      const y=G0-(k+1)*(G0-yMid)/N1;
+      sbox((u0+u1)/2, 0, flL/N1/2+0.02, wIn+0.04, yb, y, k%2 ? sGran : sGranL, 19);
+      sbox(u0+stepDir*0.03, 0, 0.03, wIn+0.02, y-0.01, y+0.015, sGranD, 19);                   // crisp dark step nosing edge
+    }
+    const uL0=uStart+stepDir*flL, uL1=uL0+stepDir*landL;
+    sbox((uL0+uL1)/2, 0, landL/2+0.02, wIn+0.04, yb, yMid, sGranL, 19);                         // flat mid-landing
+    for (let k=0;k<N2;k++){
+      const u0=uL1+stepDir*(k*flL/N2), u1=uL1+stepDir*((k+1)*flL/N2);
+      const y=yMid-(k+1)*(yMid-yb)/N2;
+      sbox((u0+u1)/2, 0, flL/N2/2+0.02, wIn+0.04, yb, y, k%2 ? sGranD : sGran, 19);
+      sbox(u0+stepDir*0.03, 0, 0.03, wIn+0.02, y-0.01, y+0.015, [92,90,88], 19);
+    }
+    // 5. Sloped stainless handrails (wall-mounted on both sides + central divider rail(s) with mid-bar & grounded posts)
+    const addRail=(vOff, yOff, hasPosts)=>{
+      const railSeg=(a0, y0, a1, y1, dy, r)=>{
+        const t0=Q(a0,vOff-r,y0+dy), t1=Q(a1,vOff-r,y1+dy), t2=Q(a1,vOff+r,y1+dy), t3=Q(a0,vOff+r,y0+dy);
+        quad(st, [t0,t1,t2,t3], [0,1,0], sStl, 19, 0);
+        for (const sd of [-1,1]) quad(st, [Q(a0,vOff+sd*r,y0+dy-0.05),Q(a1,vOff+sd*r,y1+dy-0.05),Q(a1,vOff+sd*r,y1+dy),Q(a0,vOff+sd*r,y0+dy)], [-sa*sd,0,ca*sd], sStlD, 19, 0);
+      };
+      railSeg(uStart, G0, uL0, yMid, yOff, 0.028); railSeg(uL0, yMid, uL1, yMid, yOff, 0.028); railSeg(uL1, yMid, uBot, yb, yOff, 0.028);
+      if (hasPosts){
+        // lower knee-rail + frequent vertical posts so the central railing reads as solid architecture from every angle
+        railSeg(uStart, G0, uL0, yMid, yOff*0.52, 0.018); railSeg(uL0, yMid, uL1, yMid, yOff*0.52, 0.018); railSeg(uL1, yMid, uBot, yb, yOff*0.52, 0.018);
+        for (const [ua,ya] of [[uStart,G0],[(uStart*2+uL0)/3,(G0*2+yMid)/3],[(uStart+uL0*2)/3,(G0+yMid*2)/3],[uL0,yMid],[uL1,yMid],[(uL1*2+uBot)/3,(yMid*2+yb)/3],[(uL1+uBot*2)/3,(yMid+yb*2)/3],[uBot,yb]])
+          sbox(ua, vOff, 0.025, 0.025, ya, ya+yOff, sStlD, 19);
+      }
+    };
+    addRail(-wIn+0.09, 0.86, false); addRail(wIn-0.09, 0.86, false);
+    if (s.rails===2){
+      addRail(-0.18, 0.88, true); addRail(0.18, 0.88, true);
+      // slim gleaming stainless vertical bollard post at the top of the west stairwell (matches 2020 photo)
+      sbox(uStart+stepDir*0.16, 0, 0.075, 0.075, G0, G0+1.00, sStl, 19);
+    } else {
+      addRail(0, 0.88, true);
+    }
+    if (s.totem) metroTotem(...s.totem);
   }
   // The metro's lift: a steel-framed glass tower you can see through, the lift shaft standing inside it
   {
@@ -2960,13 +3056,87 @@ function buildNytorv(c5){
     flap([Q(-hu,-1.45,2.16),Q(-hu,1.45,2.16),Q(-hu-1.0,1.45,2.40),Q(-hu-1.0,-1.45,2.40)]);
     for (const v of [-1,1]) flap([Q(-hu+0.05,v*hv,2.16),Q(hu-0.05,v*hv,2.16),Q(hu-0.05,v*(hv+0.95),2.40),Q(-hu+0.05,v*(hv+0.95),2.40)]);
   }
-  // SE Metro glass skylight at (167.3,-10.0), 10.6 x 3.2 m rotated -47 deg (specular dark-glass panels + mullions)
-  {
-    const sx=167.3, sz=-10.0, sa=-0.82, st=tileFor(sx,sz), ca=Math.cos(sa), sa2=Math.sin(sa);
-    box(st, sx, sz, sa, 5.35, 1.65, G0, G0+0.24, gran, 15);
-    box(st, sx, sz, sa, 5.10, 1.40, G0+0.24, G0+0.29, [58,76,84], 14);
-    for (let k=-2;k<=2;k++) box(st, sx+ca*k*1.75, sz+sa2*k*1.75, sa, 0.05, 1.45, G0+0.25, G0+0.32, iron, 19);
-    box(st, sx, sz, sa, 5.15, 0.05, G0+0.25, G0+0.32, iron, 19);
+  // Flush dark-steel metro ventilation grilles set level in the granite paving (0.0 m in the laser scan & 2025 obliques;
+  // previously misidentified at SE as a raised glass skylight). Kind 19 so they never glow at night.
+  const buildGrate=(x, z, a, L, W, nx, ny, rimH=0)=>{
+    const t=tileFor(x,z), ca=Math.cos(a), sa=Math.sin(a), at2=(u,v)=>[x+u*ca-v*sa, z+u*sa+v*ca];
+    const hl=L/2, hw=W/2, fr=[74,72,70], slat=[66,58,52], pit=[24,24,26];
+    if (rimH>0) box(t, x, z, a, hl+0.14, hw+0.14, G0, G0+rimH, sGranD, 19);
+    box(t, x, z, a, hl, hw, G0+rimH, G0+rimH+0.018, pit, 19);                                   // dark shaft underneath
+    for (const sd of [-1,1]){
+      box(t, ...at2(0, sd*(hw-0.04)), a, hl, 0.045, G0+rimH, G0+rimH+0.032, fr, 19);
+      box(t, ...at2(sd*(hl-0.04), 0), a, 0.045, hw, G0+rimH, G0+rimH+0.032, fr, 19);
+    }
+    for (let i=1;i<nx;i++) box(t, ...at2(-hl+i*L/nx, 0), a, 0.045, hw-0.04, G0+rimH+0.01, G0+rimH+0.030, fr, 19);
+    for (let j=1;j<ny;j++) box(t, ...at2(0, -hw+j*W/ny), a, hl-0.04, 0.045, G0+rimH+0.01, G0+rimH+0.030, fr, 19);
+    const ns=Math.max(6, Math.round(L/0.24));
+    for (let i=1;i<ns;i++) box(t, ...at2(-hl+i*L/ns, 0), a, 0.022, hw-0.06, G0+rimH+0.014, G0+rimH+0.026, slat, 19);
+  };
+  buildGrate(168.9, -11.5, -0.824, 10.5, 2.95, 7, 2);                                           // SE ventilation grille (7x2 bays)
+  buildGrate(110.9, -4.4,  0.85,   3.1,  1.40, 2, 1);                                           // SW flush ventilation grille (north)
+  buildGrate(103.5,  1.5,  0.85,   3.1,  1.40, 2, 1);                                           // SW flush ventilation grille (south, by bike racks)
+  buildGrate(105.7, 125.6, 1.32,   4.9,  3.60, 2, 2, 0.14);                                     // M1/M2 forecourt ventilation grille by Danske Bank
+  // M1/M2 Kongens Nytorv Metro surface structures outside Magasin du Nord (Kongens Nytorv 13):
+  // 2 glass lift pavilions, 4 iconic KHR glass pyramid skylights with daylight prisms, and north M-totem pole
+  for (const L of NYT.m1Lifts){
+    const { x, z, a, hl, hw, h }=L, t=tileFor(x,z), ca=Math.cos(a), sa=Math.sin(a), steel=[104,110,112], dark=[46,50,52], car=[148,152,152];
+    const at2=(u,v)=>[x+u*ca-v*sa, z+u*sa+v*ca], Q=(u,v,y)=>[x+u*ca-v*sa, G0+y, z+u*sa+v*ca];
+    const bar=(u,v,du,dv,y0,y1,c,k)=>box(t, ...at2(u,v), a, du, dv, G0+y0, G0+y1, c, k||19);
+    bar(0,0, hl,hw, 0,0.06, sGranD,19);
+    for (const v of [-1,1]){ bar(0,v*(hw-0.07), hl,0.07, 0.06,0.34, sGranD,19); for (const y of [2.40,3.55,h-0.22]) bar(0,v*(hw-0.05), hl,0.05, y,y+0.09, steel); for (const u of [-1,0,1]) bar(u*(hl-0.06),v*(hw-0.06), 0.06,0.06, 0.06,h-0.14, steel); }
+    for (const u of [-1,1]){ for (const y of [2.40,3.55,h-0.22]) bar(u*(hl-0.05),0, 0.05,hw, y,y+0.09, steel); }
+    bar(0,0, hl+0.08,hw+0.08, h-0.14,h, [176,182,182]);
+    for (const u of [-0.75,0.75]) for (const v of [-0.75,0.75]) bar(u,v, 0.06,0.06, 0.06,h-0.14, dark);
+    bar(0,0, 0.72,0.72, 0.06,2.25, car); bar(0,0, 0.85,0.85, 3.45,3.70, dark);
+    bar(0,0, 0.70,0.05, h-0.22,h-0.17, [255,235,190],18);                                       // tucked ceiling strip light
+    for (const v of [-1,1]){ bar(0,v*(hw+0.02), hl*0.78,0.04, 2.52,2.82, [22,24,26]); metroM(t, ...at2(0,v*(hw-0.18)), a, G0+3.65, 0.82, 13); }
+    for (const u of [-1,1]) metroM(t, ...at2(u*(hl-0.18),0), a+Math.PI/2, G0+3.65, 0.82, 13);
+    const U1=hl-0.03, W1=hw-0.03, y0=0.34, y1=h-0.14;
+    addPaneQuad(Q(-U1,-W1,y0),Q(U1,-W1,y0),Q(U1,-W1,y1),Q(-U1,-W1,y1));
+    addPaneQuad(Q(U1,-W1,y0),Q(U1,W1,y0),Q(U1,W1,y1),Q(U1,-W1,y1));
+    addPaneQuad(Q(U1,W1,y0),Q(-U1,W1,y0),Q(-U1,W1,y1),Q(U1,W1,y1));
+    addPaneQuad(Q(-U1,W1,y0),Q(-U1,-W1,y0),Q(-U1,-W1,y1),Q(-U1,W1,y1));
+  }
+  for (const P of NYT.pyramids){
+    const { x, z, a, s, h }=P, t=tileFor(x,z), ca=Math.cos(a), sa=Math.sin(a), hs=s/2;
+    const at2=(u,v)=>[x+u*ca-v*sa, z+u*sa+v*ca], Q=(u,v,y)=>[x+u*ca-v*sa, G0+y, z+u*sa+v*ca];
+    // hollow dark-granite kerb + brushed-steel perimeter flashing skirt around a dark underground lightwell (soft amber glow at night)
+    for (const sd of [-1,1]){
+      box(t, ...at2(0, sd*(hs-0.04)), a, hs+0.12, 0.16, G0, G0+0.28, [74,76,80], 19);
+      box(t, ...at2(sd*(hs-0.04), 0), a, 0.16, hs+0.12, G0, G0+0.28, [74,76,80], 19);
+      box(t, ...at2(0, sd*(hs-0.11)), a, hs, 0.11, G0+0.28, G0+0.39, sStl, 19);
+      box(t, ...at2(sd*(hs-0.11), 0), a, 0.11, hs, G0+0.28, G0+0.39, sStl, 19);
+    }
+    // dark recessed shaft floor inside the open well + warm amber glow core at night (kind 13)
+    box(t, x, z, a, hs-0.20, hs-0.20, G0, G0+0.04, [34,36,40], 19);
+    box(t, x, z, a, hs-0.36, hs-0.36, G0+0.03, G0+0.06, [126,112,92], 13);
+    // central stainless column + suspended horizontal daylight prism mirrors inside
+    box(t, x, z, a, 0.065, 0.065, G0+0.06, G0+h-0.18, sStlD, 19);
+    box(t, x, z, a, 0.50, 0.055, G0+1.18, G0+1.23, sStl, 19);
+    box(t, x, z, a, 0.055, 0.50, G0+1.18, G0+1.23, sStl, 19);
+    // brushed stainless pyramidal apex cap & 4 sloped steel hip ribs + 4 translucent glass pyramid faces
+    const ap=Q(0,0,h), yB=0.38, corners=[[-hs,-hs],[hs,-hs],[hs,hs],[-hs,hs]];
+    for (let i=0;i<4;i++){
+      const c0=corners[i], c1=corners[(i+1)%4], A=Q(c0[0],c0[1],yB), B=Q(c1[0],c1[1],yB);
+      addPaneTri(A, B, ap);
+      // stainless apex cap triangle (top 16% of each face)
+      const f=0.84, A1=[A[0]+(ap[0]-A[0])*f, A[1]+(ap[1]-A[1])*f, A[2]+(ap[2]-A[2])*f];
+      const B1=[B[0]+(ap[0]-B[0])*f, B[1]+(ap[1]-B[1])*f, B[2]+(ap[2]-B[2])*f];
+      const out=[(A[0]+B[0])/2-x, 1, (A[2]+B[2])/2-z];
+      quad(t, [A1,B1,ap,ap], out, sStl, 19, 0);
+      // slim stainless hip rib along edge c0 -> apex + slim center mullion rib on each face
+      for (const [P0, rw] of [[A, 0.045], [[(A[0]+B[0])/2, yB+G0, (A[2]+B[2])/2], 0.026]]){
+        const dx=ap[0]-P0[0], dz=ap[2]-P0[2], dl=Math.hypot(dx,dz)||1, rx=-dz/dl*rw, rz=dx/dl*rw;
+        const r0=[P0[0]-rx, P0[1], P0[2]-rz], r1=[P0[0]+rx, P0[1], P0[2]+rz];
+        const r2=[ap[0]+rx*0.35, ap[1]+0.02, ap[2]+rz*0.35], r3=[ap[0]-rx*0.35, ap[1]+0.02, ap[2]-rz*0.35];
+        quad(t, [r0,r1,r2,r3], [P0[0]-x, 1, P0[2]-z], sStl, 19, 0);
+      }
+    }
+  }
+  metroTotem(99.0, 88.5, 1.32+Math.PI/2);                                                       // M1/M2 totem pole outside Magasin du Nord
+  if (mPanes.length){
+    const g=new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(mPanes,3));
+    const m=new THREE.Mesh(g, paneMat); m.renderOrder=1; scene.add(m);
   }
 
   // 12. Solid parts into the collision raster H2 (statue, fence, raised lawn, kiosk, parasols, metro lift & parapets)
@@ -2992,11 +3162,15 @@ function buildNytorv(c5){
   fillR(92.4, -118.4, 2.2, G0+2.85); fillR(99.4, -116.8, 2.2, G0+2.85); // café parasols
   fillR(94.3, -25.9, 1.7, G0+2.3);                                      // food stand
   { const L=NYT.lift, ca=Math.cos(L.a), sa=Math.sin(L.a); for (let u=-L.hl;u<=L.hl;u+=0.9) for (let v=-L.hw;v<=L.hw;v+=0.9) setH(L.x+u*ca-v*sa, L.z+u*sa+v*ca, G0+L.h); }   // metro lift
-  for (const s of NYT.stairs){                                          // Metro stairwell granite parapets
-    const ca=Math.cos(s.ang), sa=Math.sin(s.ang), hl=s.len/2, hw=s.wid/2;
-    for (let a=-hl;a<=hl;a+=1.2) for (const sd of [-1,1]) setH(s.cx+a*ca-sd*hw*sa, s.cz+a*sa+sd*hw*ca, G0+1.15);
-    for (let b=-hw;b<=hw;b+=1.2) setH(s.cx-s.open*hl*ca-b*sa, s.cz-s.open*hl*sa+b*ca, G0+1.15);
+  for (const L of NYT.m1Lifts){ const ca=Math.cos(L.a), sa=Math.sin(L.a); for (let u=-L.hl;u<=L.hl;u+=0.8) for (let v=-L.hw;v<=L.hw;v+=0.8) setH(L.x+u*ca-v*sa, L.z+u*sa+v*ca, G0+L.h); }
+  for (const P of NYT.pyramids){ const ca=Math.cos(P.a), sa=Math.sin(P.a), hs=P.s/2; for (let u=-hs;u<=hs;u+=0.6) for (let v=-hs;v<=hs;v+=0.6) setH(P.x+u*ca-v*sa, P.z+u*sa+v*ca, G0+0.35+(1-Math.max(Math.abs(u),Math.abs(v))/hs)*(P.h-0.35)); }
+  for (const s of NYT.stairs){                                          // Metro stairwell parapets & M-totem poles
+    const ca=Math.cos(s.ang), sa=Math.sin(s.ang), hl=s.len/2, hw=s.wid/2, hP=s.style==='glass' ? 1.08 : 1.15;
+    for (let a=-hl;a<=hl;a+=0.8) for (const sd of [-1,1]) setH(s.cx+a*ca-sd*hw*sa, s.cz+a*sa+sd*hw*ca, G0+hP);
+    for (let b=-hw;b<=hw;b+=0.8) setH(s.cx-s.open*hl*ca-b*sa, s.cz-s.open*hl*sa+b*ca, G0+hP);
+    if (s.totem) setH(s.totem[0], s.totem[1], G0+5.3);
   }
+  setH(99.0, 88.5, G0+5.3);                                             // M1/M2 totem pole
 }
 function nytorvAt(x, z){
   const [u,w]=NYT.uw(x,z);
@@ -4847,6 +5021,9 @@ function paintGround(waterRings){
   const LP=city.lamps||[0]; for (let i=1;i<LP.length;i+=7) pool(LP[i]/10, LP[i+1]/10, 7, 0.75);
   for (const [lx,lz] of NYT.lamps) pool(lx, lz, 9.5, 0.8);
   pool(NYT.lift.x, NYT.lift.z, 6.5, 0.6); pool(93.6, -25.9, 5.5, 0.7); pool(94.4, -123.3, 6.5, 0.7);   // metro lift, food stand, kiosk
+  for (const s of NYT.stairs) pool(s.cx, s.cz, 7.5, 0.42);                                              // soft light rising around metro stairwells
+  for (const L of NYT.m1Lifts) pool(L.x, L.z, 6.0, 0.58);
+  for (const P of NYT.pyramids) pool(P.x, P.z, 4.8, 0.42);
   const MS=city.mast||[]; for (let i=0;i<MS.length;i+=2){ const x=MS[i]/10, z=MS[i+1]/10; if (hash(x*0.53+z*0.91)<0.55) pool(x, z, 6, 0.7); }
   ctx.strokeStyle='rgb(255,255,150)'; ctx.lineWidth=3*sx; ctx.filter='blur(2px)';
   const fronts=new Path2D(); let bi=0; const BB=city.B;
@@ -4856,7 +5033,6 @@ function paintGround(waterRings){
   ctx.globalCompositeOperation='source-over';
   ctx.globalCompositeOperation='destination-out'; ctx.fillStyle='#000'; for (const w of waterRings) ctx.fill(path([w]), 'evenodd');   // one by one: where two outlines overlap, even-odd would put the ground back
   ctx.fill(path([[GEF.pool]]));   // the Gefion Fountain's lower pool lies below the street
-  for (const p of NYT.pits) ctx.fill(path([[p]]));   // Kongens Nytorv Metro stairwells descend below the street
   ctx.globalCompositeOperation='source-over';
   const tex = new THREE.CanvasTexture(cv); tex.flipY=false; tex.anisotropy=Math.min(8, renderer.capabilities.getMaxAnisotropy());
   // contact shadow around building footprints
