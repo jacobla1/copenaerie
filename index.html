@@ -1179,12 +1179,13 @@ function cityMatFor(ix, iz){
 }
 let photoClock=0, photoWant=new Set();
 function updatePhotos(dt){
+  if(parked.length) updateParked();
   if ((photoClock-=dt) > 0) return; photoClock=0.3;
   camera.getWorldDirection(_f);
   const px=camera.position.x+_f.x*120, pz=camera.position.z+_f.z*120;
   const near=[...PT.values()].map(t=>[t, Math.hypot(t.cx-px, t.cz-pz)]).filter(o=>o[1]<1000).sort((a,b)=>a[1]-b[1]).slice(0, PHOTO_MAX).map(o=>o[0]);
   photoWant=new Set(near);
-  for (const t of NEAR){ const v=Math.hypot(t.cx-camera.position.x, t.cz-camera.position.z) < 620; t.m.visible=t.sm.visible=v; }
+  for (const t of NEAR) if(!t.parked) t.m.visible=t.sm.visible=Math.hypot(t.cx-camera.position.x,t.cz-camera.position.z)<620;
   for (const t of PT.values()) if (t.tex && !photoWant.has(t)) dropPhoto(t);
   let busy=0; for (const t of PT.values()) if (t.loading) busy++;
   for (const t of near){ if (busy>=2) break; if (t.tex || t.loading || t.failed) continue; busy++; loadPhoto(t); }
@@ -1674,9 +1675,9 @@ async function generate(){
   }
   ntiles.clear();
   // draw the near meshes once so their vertex data goes to the GPU and the JavaScript copies can be dropped
-  for (const t of NEAR){ t.m.visible=true; t.m.frustumCulled=false; }
+  for (const t of NEAR) if(!t.parked){ t.m.visible=true; t.m.frustumCulled=false; }
   renderer.setRenderTarget(rtScene); renderer.render(scene, camera); renderer.setRenderTarget(null);
-  for (const t of NEAR){ t.m.visible=false; t.m.frustumCulled=true; }
+  for (const t of NEAR) if(!t.parked){ t.m.visible=false; t.m.frustumCulled=true; }
 
   setLoad('Painting the streets', 0.7); await tick();
   paintGround(waterRings);
@@ -1795,8 +1796,206 @@ function bollard(T, x, z){
   walls(T, r2, GROUND+0.55, GROUND+0.68, iron, 19, 0, 3, 0); cap(T, [r2], GROUND+0.68, iron, 19, 0);
 }
 const CAR_COLS=[0xe8e8e6,0xd9dadb,0x2a2b2e,0x8d9196,0x5b6068,0x1f2f4f,0x7a1f1f,0x3b4a3a,0xb8b2a3,0x16171a,0xc7c9cc,0x355c8a].map(hex3);
+// Local +x points forward. White marks paint, replaced by the instance colour.
+const paint=[255,255,255], tyre=[22,23,26], rim=[164,168,173];
+function parkedWheel(T,x,z,r,w,bike){
+  const n=bike?16:12, base=T.n, side=Math.sign(w)||1;
+  const vertex=(u,y,v,c,nx=0,ny=0,nz=side)=>T.vert(u,y,v,nx,ny,nz,c,0,0,0,0,19,0,0);
+  const centre=vertex(x,r,z+w,bike?rim:[122,128,134]);
+  // Share the rings between adjacent sectors. Tyres need a sharp edge at the tread.
+  for(let i=0;i<n;i++){
+    const a=2*Math.PI*i/n, u=Math.cos(a), v=Math.sin(a);
+    const point=(R,d,c)=>vertex(x+u*R,r+v*R,z+d,c);
+    point(r,w,tyre); point(bike?r-.044:r*.65,w,tyre);
+    if(bike){
+      point(r-.04,w,rim); vertex(x+u*(r-.04)-v*.012,r+v*(r-.04)+u*.012,z,rim);
+    } else {
+      point(r*.65,w,i%2?[154,160,169]:[77,82,91]);
+      for(const d of [w,-w]) vertex(x+r*u,r+r*v,z+d,u,v,0,tyre);
+    }
+  }
+  for(let i=0;i<n;i++){
+    const stride=bike?4:5, a=base+1+i*stride, b=base+1+(i+1)%n*stride;
+    T.tri(a,b,b+1); T.tri(a,b+1,a+1);
+    if(bike){ if(!(i%2)) T.tri(centre,a+2,a+3); }
+    else { T.tri(centre,a+2,b+2); T.tri(a+3,b+3,b+4); T.tri(a+3,b+4,a+4); }
+  }
+}
+function parkedCar(type){
+  const T=new Tile(), van=type===2, taxi=type===3, long=type===1||van;
+  const L=[2.14,2.315,2.25,2.35][type], W=van?.925:.895, H=van?1.82:1.47;
+  const glass=[42,59,76], trim=[41,43,47], white=[227,229,212], red=[198,34,32];
+  // Octagonal sections from sill to roof, with a shorter bonnet on the panel van.
+  function section(back,front,w,y,d){
+    return [[back+d,y,-w],[front-d,y,-w],[front,y,d-w],[front,y,w-d],
+            [front-d,y,w],[back+d,y,w],[back,y,w-d],[back,y,d-w]];
+  }
+  let prev=section(-L+.09,L-.09,W-.06,.18,.16);
+  function band(next,col){
+    for(let i=0;i<8;i++){
+      const j=(i+1)%8, a=prev[i], b=prev[j];
+      quad(T,[a,b,next[j],next[i]],[b[2]-a[2],0,a[0]-b[0]],typeof col==='function'?col(i):col,19,0);
+    }
+    prev=next;
+  }
+  const sill=van?.99:.86, back=-L+(taxi?.72:.1), front=L-(van?.76:1.04);
+  band(section(-L,L,W,.35,.17),trim);
+  band(section(-L+.04,L-.05,W,sill-.14,.17),paint);
+  band(section(back,front,W-.04,sill,.11),paint);
+  const base=prev, top=section(back+(long?.09:taxi?.61:.32),front-(van?.44:.74),W-.18,H-.065,.10);
+  band(top,i=>i%2 || (van && i===6)?paint:glass);
+  band(section(top[7][0]+.08,top[2][0]-.08,W-.24,H,.09),paint);
+  cap(T,[prev.flatMap(p=>[p[0],p[2]])],H,paint,19,0);
+  // Lenses, plates and grille follow the slope of the end panels.
+  function panel(s,z,w,lo,hi,c){
+    const p=(y,v)=>[s*(L+.008-(s>0?.05:.04)*(y-.35)/(sill-.49)),y,z+v];
+    quad(T,[p(lo,-w),p(lo,w),p(hi,w),p(hi,-w)],[s,0,0],c,19,0);
+  }
+  for(const s of [-1,1]){
+    const i=s>0?5:0,j=s>0?4:1;
+    const edge=(row,f)=>[row[i][0]+(row[j][0]-row[i][0])*f,row[i][1],row[i][2]+s*.008];
+    const pillar=(a,b,c)=>quad(T,[edge(base,a),edge(base,b),edge(top,b),edge(top,a)],[0,0,s],c,19,0);
+    pillar(0,van?.63:.064,paint); if(!van) pillar(.43,.48,tyre); pillar(.96,1,paint);
+    if(type===1) pillar(.2,.225,trim);
+    for(const u of [-1,1]){
+      const x=u*(type===0?1.31:1.36);
+      parkedWheel(T,x,s*(W-.07),.33,s*.099,false);
+      panel(u,s*.54,.17,.53,.68,u>0?white:red);
+    }
+    panel(s,0,.26,.38,.49,white);
+    // the handle at the back edge of the front door, just ahead of the pillar
+    box(T,back+.31+(van?.63:.48)*(front-back-.22),s*W,0,.086,.016,.735,.77,trim);
+    if(taxi) box(T,0,s*W,0,.87,.008,.57,.72,[45,158,103]);
+  }
+  panel(1,0,.31,.52,.67,trim);
+  if(taxi) box(T,.1,0,0,.14,.33,H,H+.19,[255,203,62]);
+  return T.mesh();
+}
+function parkedBike(cargo){
+  const T=new Tile(), rear=cargo?-.7:-.56, stem=cargo?-.04:.41;
+  function tube(x,y,u,v,d,c=paint){
+    const l=Math.hypot(u-x,v-y), a=(y-v)*d/l,b=(u-x)*d/l;
+    quad(T,[[x+a,y+b,0],[x-a,y-b,0],[u-a,v-b,0],[u+a,v+b,0]],[0,0,1],c,19,0);
+  }
+  parkedWheel(T,rear,0,.34,0,true);
+  const crank=rear+.41;
+  tube(rear,.34,crank,.3,.024); tube(rear,.34,crank-.1,.77,.018);
+  tube(crank,.3,crank-.13,.92,.026); tube(crank,.3,stem,.72,.027);
+  tube(crank-.09,.7,stem,.78,.019); tube(stem,.66,stem-.06,1.08,.025);
+  box(T,crank-.14,0,0,.12,.08,.89,.95,tyre);
+  box(T,stem-.06,0,0,.013,.265,1.068,1.094,[62,65,70]);
+  if(cargo){
+    tube(crank,.3,.7,.27,.04); tube(stem,.72,stem,.29,.03);
+    for(const s of [-1,1]) parkedWheel(T,.69,s*.4,.285,0,true);
+    const wood=[159,104,61];
+    box(T,.55,0,0,.47,.36,.29,.33,tyre);
+    for(const s of [-1,1]){
+      box(T,.55,s*.35,0,.47,.016,.32,.82,wood);
+      box(T,.55+s*.45,0,0,.018,.34,.32,.82,tyre);
+    }
+  } else {
+    parkedWheel(T,.56,0,.34,0,true);
+    tube(.56,.34,stem,.72,.023); tube(-.81,.72,-.39,.72,.02,tyre);
+    tube(rear,.34,-.77,.72,.013,tyre);
+  }
+  return T.mesh();
+}
+// Share vertex and index buffers across tiles and both passes. Only pose and paint vary.
+function parkedMeshes(){
+  const place=`attribute vec4 pose, finish, lifts;
+    void main(){
+      mat2 rot=mat2(pose.z,pose.w,-pose.w,pose.z);
+      vec3 p=vec3(rot*position.xz+pose.xy,position.y).xzy;
+      vec2 axle=position.x<0.?lifts.xy:lifts.zw;
+      float rise=position.z<0.?axle.x:axle.y;
+      p.y=finish.w*(p.y+rise*clamp((0.7-p.y)*2.5,0.,1.))+${GROUND.toFixed(1)};
+      gl_Position=projectionMatrix*viewMatrix*vec4(p,1.0);`;
+  const mat=new THREE.ShaderMaterial({uniforms:Object.assign({},U,photoTile(0,0).u),
+    vertexShader:`attribute vec3 aCol;
+      varying vec3 vW,vN,vCol; varying vec4 vWin,vInfo;
+      ${place}
+      vW=p; vN=vec3(rot*normal.xz,normal.y).xzy;
+      vCol=aCol.r==1.0 && aCol.b==1.0?finish.rgb:aCol;
+      vInfo=vec4(19.,0.,0.,0.); vWin=vec4(0.);
+    }`,fragmentShader:cityMat.fragmentShader,extensions:{derivatives:true},side:THREE.DoubleSide});
+  const depth=new THREE.ShaderMaterial({vertexShader:place+'}',fragmentShader:FS_DEPTH,side:THREE.DoubleSide});
+  const models=[0,1,2,3].map(parkedCar).concat(parkedBike(false),parkedBike(true));
+  for(const [k,T] of ntiles) if(T.parked){
+    const [tx,tz]=k.split(',').map(Number);
+    NEAR.push({parked:T.parked,cx:bounds[0]+(tx+.5)*TILE,cz:bounds[1]+(tz+.5)*TILE});
+  }
+  for(const [i,model] of models.entries()){
+    const g=new THREE.InstancedBufferGeometry();
+    for(const name of ['position','normal','aCol']) g.setAttribute(name,model.attributes[name]);
+    g.setIndex(model.index);
+    const count=NEAR.reduce((n,t)=>n+(t.parked?.[i]?.length||0)/12,0);
+    const data=new THREE.InstancedInterleavedBuffer(new Float32Array(count*12),12).setUsage(THREE.DynamicDrawUsage);
+    g.setAttribute('pose',new THREE.InterleavedBufferAttribute(data,4,0));
+    g.setAttribute('lifts',new THREE.InterleavedBufferAttribute(data,4,8));
+    g.setAttribute('finish',new THREE.InterleavedBufferAttribute(data,4,4));
+    const m=new THREE.Mesh(g,mat), sm=new THREE.Mesh(g,depth);
+    m.frustumCulled=sm.frustumCulled=false; m.visible=sm.visible=false;
+    scene.add(m); shadowScene.add(sm); parked.push({m,sm,g,data});
+  }
+}
+const parked=[], parkFrustum=new THREE.Frustum(), parkMatrix=new THREE.Matrix4();
+// Cars on the far side of a block cost as much vertex work as those in sight.
+// At intervals along the view ray require a solid band wider and taller than
+// the vehicle. Keep close rows, where small gaps and shadows are conspicuous.
+function parkedHidden(x,z){
+  const p=camera.position, dx=p.x-x, dz=p.z-z, d=Math.sqrt(dx*dx+dz*dz);
+  if(d<80) return false;
+  const u=dx/d, v=dz/d;
+  for(let r=16;r<d-12;r+=7){
+    const y=9+(p.y-4)*r/d;
+    if(y>42) break;
+    const a=x+r*u,b=z+r*v;
+    if(surfaceAt(a,b)>y && surfaceAt(a+v*3,b-u*3)>y && surfaceAt(a-v*3,b+u*3)>y &&
+       surfaceAt(a+v*6,b-u*6)>y && surfaceAt(a-v*6,b+u*6)>y) return true;
+  }
+  return false;
+}
+// Skip distant tiles, then compact the remaining rows into one draw per model.
+// Leave room for ground shadows and the reflected view below the waterline.
+function updateParked(){
+  camera.updateMatrixWorld();
+  const planes=parkFrustum.setFromProjectionMatrix(parkMatrix.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse)).planes;
+  for(const batch of parked) batch.g.instanceCount=0;
+  for(const t of NEAR) if(t.parked){
+    const d=Math.hypot(t.cx-camera.position.x,t.cz-camera.position.z);
+    if(d>=620) continue;
+    for(let i=0;i<t.parked.length;i++){
+      const rows=t.parked[i]; if(!rows) continue;
+      const {data,g}=parked[i], out=data.array;
+      next: for(let j=0;j<rows.length;j+=12){
+        const x=rows[j],z=rows[j+1];
+        for(let k=0;k<4;k++){
+          const p=planes[k], n=p.normal;
+          if(n.x*x+n.z*z+p.constant < -14) continue next;
+        }
+        if(parkedHidden(x,z)) continue;
+        const u=g.instanceCount++*12;
+        for(let k=0;k<12;k++) out[u+k]=rows[j+k];
+        out[u+7]=Math.min(1,(620-d)/75);
+      }
+    }
+  }
+  for(const {m,sm,data,g} of parked){
+    m.visible=sm.visible=g.instanceCount>0;
+    if(m.visible){ data.updateRange.count=g.instanceCount*12; data.needsUpdate=true; }
+  }
+}
 // Kerbs (GeoDanmark), parked cars and bicycles (OpenStreetMap parking, placed in tools/build.mjs), street posts.
 function buildStreets(){
+  // Index the same 30 cm strips we draw. A tyre resting on one sits 12 cm higher.
+  const kerbs=new Map(), key=(x,z)=>Math.floor(x/4)*4096+Math.floor(z/4);
+  function lift(x,z){
+    for(const [ax,az,nx,nz,L] of kerbs.get(key(x,z))||[]){
+      const u=(z-az)*nx-(x-ax)*nz, v=(x-ax)*nx+(z-az)*nz;
+      if(u>=0 && u<=L && v<=0 && v>=-.3) return .12;
+    }
+    return 0;
+  }
   const granite=[138,135,128];
   if (city.kerb && !LITE) for (const l of decodeList(city.kerb)){
     const p=l[0];
@@ -1804,43 +2003,39 @@ function buildStreets(){
       const ax=p[i], az=p[i+1], bx=p[i+2], bz=p[i+3], L=Math.hypot(bx-ax,bz-az); if (L<0.05) continue;
       // the road lies on the right: (nx,nz) points into it; the kerb stone sits on the pavement side
       const nx=(bz-az)/L, nz=-(bx-ax)/L, w=0.3, h=0.12, T=nearTileFor((ax+bx)/2,(az+bz)/2);
+      const seg=[ax,az,nx,nz,L];
+      for(let x=Math.min(ax,bx)-w;x<=Math.max(ax,bx)+w+4;x+=4)
+        for(let z=Math.min(az,bz)-w;z<=Math.max(az,bz)+w+4;z+=4){
+          const k=key(x,z); if(!kerbs.has(k)) kerbs.set(k,[]); kerbs.get(k).push(seg);
+        }
       walls(T, new Float32Array([ax,az,bx,bz]), GROUND, GROUND+h, shade(granite,0.8), 19, 0, 3, 0);
       const t0=T.vert(ax,GROUND+h,az, 0,1,0, granite, 0,0,3,0, 19,0,0), t1=T.vert(bx,GROUND+h,bz, 0,1,0, granite, 0,0,3,0, 19,0,0);
       const t2=T.vert(bx-nx*w,GROUND+h,bz-nz*w, 0,1,0, granite, 0,0,3,0, 19,0,0), t3=T.vert(ax-nx*w,GROUND+h,az-nz*w, 0,1,0, granite, 0,0,3,0, 19,0,0);
       T.tri(t0,t2,t1); T.tri(t0,t3,t2);
     }
   }
-  const C=LITE ? [] : city.cars||[];
-  for (let i=0;i<C.length;i+=3){
-    const x=C[i]/10, z=C[i+1]/10, a=C[i+2]/1000, T=nearTileFor(x,z), r=hash(x*0.71+z*1.37);
-    const col=CAR_COLS[Math.floor(r*CAR_COLS.length)], len=2.05+hash(r*9.1)*0.3, glass=[30,36,44];
-    box(T, x, z, a, len-0.3, 0.8, GROUND+0.06, GROUND+0.34, [20,20,22]);             // wheels and sills
-    box(T, x, z, a, len, 0.87, GROUND+0.34, GROUND+0.8, col);                         // body
-    // cabin: sloped windscreen and rear window, narrowing to the roof
-    const ca=Math.cos(a), sa=Math.sin(a), Q=(u,v,y)=>[x+u*ca-v*sa, GROUND+y, z+u*sa+v*ca];
-    const b0=-len*0.62, b1=len*0.32, t0=-len*0.48, t1=len*0.02, bw=0.82, tw=0.68, yb=0.8, yt=1.42;
-    const fwd=[ca,0,sa], side=[-sa,0,ca];
-    quad(T, [Q(b1,-bw,yb), Q(b1,bw,yb), Q(t1,tw,yt), Q(t1,-tw,yt)], [fwd[0],0.8,fwd[2]], glass, 19, 0);
-    quad(T, [Q(b0,bw,yb), Q(b0,-bw,yb), Q(t0,-tw,yt), Q(t0,tw,yt)], [-fwd[0],0.8,-fwd[2]], glass, 19, 0);
-    quad(T, [Q(b0,bw,yb), Q(b1,bw,yb), Q(t1,tw,yt), Q(t0,tw,yt)], [side[0],0.25,side[2]], glass, 19, 0);
-    quad(T, [Q(b1,-bw,yb), Q(b0,-bw,yb), Q(t0,-tw,yt), Q(t1,-tw,yt)], [-side[0],0.25,-side[2]], glass, 19, 0);
-    quad(T, [Q(t0,-tw,yt), Q(t1,-tw,yt), Q(t1,tw,yt), Q(t0,tw,yt)], [0,1,0], col, 19, 0);
-  }
-  const K=LITE ? [] : city.bikes||[];
-  for (let i=0;i<K.length;i+=3){
-    const x=K[i]/10, z=K[i+1]/10, a=K[i+2]/1000, T=nearTileFor(x,z), r=hash(x*1.13+z*0.77);
-    const frame=hex3([0x1d1f22,0x2b2d30,0x6b1e1e,0x1f3550,0xd0d0cc,0x2f4a36][Math.floor(r*6)]), tyre=[18,18,19];
-    const ca=Math.cos(a), sa=Math.sin(a), Pt=(u,y)=>[x+ca*u, GROUND+y, z+sa*u], nx=-sa, nz=ca;
-    const quad2=(q,c)=>{ quad(T, q, [nx,0,nz], c, 19, 0); quad(T, [q[3],q[2],q[1],q[0]], [-nx,0,-nz], c, 19, 0); };
-    for (const cu of [-0.55, 0.55]){ // wheels: thin six-sided rings
-      for (let k=0;k<6;k++){ const a0=k/6*Math.PI*2, a1=(k+1)/6*Math.PI*2, R=0.34, r2=0.29;
-        quad2([Pt(cu+Math.cos(a0)*R, 0.34+Math.sin(a0)*R), Pt(cu+Math.cos(a1)*R, 0.34+Math.sin(a1)*R), Pt(cu+Math.cos(a1)*r2, 0.34+Math.sin(a1)*r2), Pt(cu+Math.cos(a0)*r2, 0.34+Math.sin(a0)*r2)], tyre); }
+  if(!LITE){
+    const frames=[0x1d1f22,0x2b2d30,0x6b1e1e,0x1f3550,0xd0d0cc,0x2f4a36].map(hex3);
+    for(const bike of [false,true]){
+      const list=(bike?city.bikes:city.cars)||[];
+      for(let i=0;i<list.length;i+=3){
+        const x=list[i]/10,z=list[i+1]/10,a=list[i+2]/1000,ca=Math.cos(a),sa=Math.sin(a);
+        const r=hash(bike?x*1.13+z*.77:x*.71+z*1.37), f=hash(r*9.1);
+        const type=bike?(f<.07?5:4):f<.57?0:f<.89?1:f<.976?2:3;
+        const palette=bike?frames:CAR_COLS, col=type===3?[31,36,43]:palette[Math.floor(r*palette.length)];
+        const T=nearTileFor(x,z), groups=T.parked??=[], group=groups[type]??=[];
+        const axle=type===0?1.31:1.36, track=type===2?.855:.825;
+        const wheel=(u,v)=>lift(x+ca*u-sa*v,z+sa*u+ca*v);
+        const rear=bike?(type===5?-.7:-.56):-axle, front=bike?(type===5?.69:.56):axle;
+        const rw=bike?0:track, fw=bike?(type===5?.4:0):track;
+        group.push(x,z,ca,sa,col[0]/255,col[1]/255,col[2]/255,1,
+          wheel(rear,-rw),wheel(rear,rw),wheel(front,-fw),wheel(front,fw));
+        const l=[2.14,2.315,2.25,2.35,.9,1.04][type], w=bike?(type===5?.4:.26):.9;
+        const pt=(u,v)=>[x+ca*u-sa*v,z+sa*u+ca*v], top=[15,15,18,16,11,11][type]+GROUND*10;
+        rasterFill([[...pt(-l,-w),...pt(l,-w),...pt(l,w),...pt(-l,w)]],j=>{ if(H2[j] && H2[j]<top) H2[j]=top; });
+      }
     }
-    quad2([Pt(-0.55,0.32), Pt(0.42,0.36), Pt(0.42,0.42), Pt(-0.55,0.38)], frame);  // down tube
-    quad2([Pt(-0.2,0.34), Pt(-0.16,0.34), Pt(-0.22,0.86), Pt(-0.27,0.86)], frame);  // seat tube
-    quad2([Pt(-0.22,0.78), Pt(0.42,0.82), Pt(0.42,0.87), Pt(-0.22,0.83)], frame);   // top tube
-    quad2([Pt(0.42,0.34), Pt(0.47,0.34), Pt(0.5,1.0), Pt(0.45,1.0)], frame);         // fork and stem
-    box(T, x+ca*0.48, z+sa*0.48, a+Math.PI/2, 0.3, 0.02, GROUND+0.98, GROUND+1.02, tyre);  // handlebar
+    parkedMeshes();
   }
   // Nyhavn's café tables under square market umbrellas (placed in tools/build.mjs)
   const F=city.cafes||[], canv=[[232,226,210],[244,242,236],[150,40,36],[44,74,58]].map(c=>c);

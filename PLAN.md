@@ -6,7 +6,7 @@ Status: `[ ]` to do, `[x]` done. Update this file in the same commit as the work
 |---|---|---|
 | 0. Groundwork | in progress | |
 | 1. Kongens Nytorv | in progress | |
-| 2. Vehicles | to do | |
+| 2. Vehicles | in progress | |
 | 3. Trees and greenery | to do | |
 | 4. Rooftops | to do | |
 | 5. Facades | to do | |
@@ -44,7 +44,7 @@ For orientation, ms per frame on the development Mac on 14 December 2026 (1400 �
 - [x] Screenshot and timing script in `tools/` (`shots.py`, `sculpt_preview.py`), so every step is measured the same way
 - [x] Fixed views for each step: the square, a street with parked cars, a park, rooftops, a facade close up
 - [x] Frame times for those views
-- [ ] Measure the page's graphics memory, which step 2 is meant to bring down
+- [x] Measure the page's graphics memory (see step 2)
 
 ## 1. Kongens Nytorv
 
@@ -66,16 +66,48 @@ The Royal Theatre is already done.
 
 ## 2. Vehicles
 
-Today: about 21,000 parked cars and 10,600 bicycles, each stored as separate geometry (about 200 MB with the kerbs). Lite mode has none of them.
+Full mode draws 20,984 parked cars and 10,577 bicycles. Lite mode still omits both.
 
-- [ ] Draw parked cars and bicycles as instances of a few shared models; measure the memory saved
-- [ ] Car models: hatchback, estate, van and taxi, with round wheels, lights and windows
-- [ ] Bicycle models, including a cargo bike
+- [x] Draw parked cars and bicycles as instances of a few shared models and measure the memory saved
+- [x] Hatchback, estate, van and taxi with round wheels, lights and windows
+- [x] City bike and cargo tricycle
 - [ ] Simpler versions for far away; try cars in lite mode
 - [ ] Cyclists with pedalling legs
 - [ ] More detailed harbour buses
 - [ ] Rigging and deck details on Nyhavn's ships
 - [ ] City buses and moving traffic on the main streets (see open decisions)
+
+### Parked vehicle checks, 17 December 2026
+
+At 1400 × 900 in headless Chrome with the photo cache full, in decimal MB.
+
+| Mode | Geometry | Textures and render buffers | Total |
+|---|---:|---:|---:|
+| Full before | 428.94 | 571.07 | 1,000.01 |
+| Full after | 299.01 | 571.07 | 870.08 |
+| Lite before and after | 224.28 | 282.29 | 506.57 |
+
+Sum each unique attribute and index buffer once across the main, shadow and postprocessing scenes, including hidden miniatures and instance capacity. Record byte lengths before the upload callbacks release the arrays. Count WebGL texture storage including all mip levels, 12 full or 6 lite photo tiles, shadow and reflection maps, colour and depth targets and 4× multisample render buffers. Count 4 bytes per texel for RGBA8 and depth, 8 for RGBA16F. These are storage estimates excluding driver overhead, CPU copies and the browser framebuffer.
+
+Parked geometry fell from 131.51 to 1.58 MB, saving 129.93 MB. Cars alone take 1.06 MB. The position hash gave 11,886 hatchbacks, 6,763 estates, 1,820 vans, 515 taxis, 9,827 city bikes and 750 cargo bikes in Chrome. All 31,561 positions and directions matched the input. The 2 m collision grid approximates their footprints. Some parked rows already cross kerbs or walls. In particular 82 bike centres intersect building polygons in the input. Wheels sample kerb height at their centres but tyre edges and tight rows can still overlap.
+
+The 32 miniature meshes had identical position, normal and colour checksums before and after. Their cutouts exclude near tiles. The Marble Church hunt advanced after flying through the miniature. Compare `cars`, `cars_low`, `hatchback`, `estate`, `van`, `taxi`, `citybike` and `cargo` in `tools/shots.py`.
+
+Median ms per frame, alternating worktree and HEAD at 1400 × 900. Five pairs for the full car views after a 12.78 ms HEAD spike, three pairs elsewhere. The first lite series varied by nearly a factor of two, so all lite figures below are from three fresh pairs. The repeat still had spikes, particularly at the harbour. The large apparent lite gains are unreliable since lite skips the vehicle code in both versions.
+
+| View | Full HEAD | Full new | Lite HEAD | Lite new |
+|---|---:|---:|---:|---:|
+| cars | 8.42 | 8.33 | 7.03 | 7.01 |
+| cars_low | 7.77 | 7.56 | 6.62 | 6.60 |
+| nyhavn | 10.50 | 10.39 | 9.68 | 9.44 |
+| nytorv | 9.91 | 9.72 | 9.06 | 8.49 |
+| high | 8.97 | 8.87 | 8.32 | 7.78 |
+| roofs | 9.46 | 9.15 | 8.47 | 8.03 |
+| park | 6.92 | 6.97 | 6.16 | 5.61 |
+| harbour | 8.51 | 7.95 | 12.73 | 7.18 |
+| down | 6.10 | 5.64 | 4.54 | 4.97 |
+
+A temporary cars-only lite test in desktop Chrome, alternating drawing on and off three times, cost 0.31 ms at `cars` and 0.25 ms at `cars_low`. Phone performance is untested. No obvious vehicle pop in the 619 m and 621 m comparison. The distance transition flattens vehicles and the grid-based visibility check is approximate.
 
 ## 3. Trees and greenery
 
@@ -112,6 +144,7 @@ Today: the windows are good, but walls are plain and some are blank.
 
 ## Log
 
+- **2026-12-17:** Parked cars and bicycles drawn as instances of six shared models (hatchback, estate, van, taxi, city bike, cargo bike), built by Codex: 130 MB less graphics memory at the same speed. They are now solid to the glider, about as high as they look. Details under step 2.
 - **2026-12-15:** Charlottenborg Palace (Ewert Janssen & Lambert van Haven, 1672–83; Kongens Nytorv 1) built by hand in `buildCharlottenborg` (`index.html`), reusing the shared helpers (`blockRing`, `setBlockCol`, `ridgeRoof`, `archPts`); its old BBR 2-ring record and chimneys are hidden in `tools/build.mjs`, leaving neighbouring Harsdorffs Hus (Kongens Nytorv 3–5, 1780) and Kunsthal Charlottenborg (Nyhavn 2, 1883) untouched. Every footprint, courtyard wall, roof ridge, hip, chimney and height is measured from the 0.4 m laser scan and BBR outline: 49.3 × 59.3 m red-brick Dutch Baroque quadrangle enclosing an open 31.7 × 34.3 m courtyard (left open in `H2` so the glider can fly into it), two projecting corner pavilions under low-pitched green copper roofs and sandstone balustrades (14.65→15.45 m), steep dark charcoal pantile roofs (14.55→18.92 m) with front-to-back dormers and 10 plastered chimneys, and the lower east wing (10.55→13.10 m) with its 3-bay sandstone Tuscan arcade and curved green copper pavilion and octagonal cupola (17.1 m). Window rhythm, portal, balcony, pilasters and ornament are modelled by eye from the 2025 oblique photos. Against the 0.4 m laser scan, about 87% of the footprint is within 1 m and 93% within 2 m (median error 0.25 m). Built by Gemini; Claude then joined the cornices at the corners and added them along the south wall and above the east wing, where they were missing. All roofs (dark tile and green copper) use kind 12 (no night glow); the Kongens Nytorv front is floodlit (kind 13) while Nyhavn, south, east and courtyard wings use un-floodlit kind 4.
 - **2026-12-15:** Hotel d'Angleterre (Kongens Nytorv 34) built by hand in `buildAngleterre` (`index.html`), reusing Magasin's hoisted helpers (`blockPrism`, `ridgeRoof`, `capLean`, `letters`); its old BBR record and chimneys are hidden in `tools/build.mjs`. Every footprint, roof deck and step is measured from the 0.4 m laser scan and BBR outline: the 15-bay white neoclassical Kongens Nytorv front with NE/SE chamfered corners and Østergade return, ground-floor portico (*D'ANGLETERRE*) and café veranda, central attic pediment (*HOTEL D'ANGLETERRE*) with three flagpoles, steep dark-slate mansard (19.5→27.1 m) with arched dormers, glazed Palm Court skylight pyramid (11.5→13.7 m) inside its 4-sided courtyard galleries, inner west wing (21.5 m), and the 82 m wing along Hovedvagtsgade to the chamfered NW corner at Ny Østergade (19.8→21.4 m mansard with 18 bays of windows and dormers, plus recessed rooftop penthouses to 24.5 m). Facade ornament, window proportions, portico details and awnings are modelled by eye against oblique photos. Against the 0.4 m laser scan, 68% of the building's footprint is within 1 m and 82% within 2 m (median error 0.42 m). Built by Gemini; Claude then closed the back of the front roof, which was open between 19.5 and 27 m, and turned the front dormers' roofs the right way. Slate mansards and the Palm Court glass pyramid use kind 12 (no night glow); the Kongens Nytorv palace front is floodlit (kind 13/14) while Hovedvagtsgade and Ny Østergade side wings use un-floodlit plaster (kind 4).
 - **2026-12-15:** Magasin du Nord (Kongens Nytorv 13) built by hand in `buildMagasin` (`index.html`); its footprint, the canopy record and the chimneys on it are hidden in `tools/build.mjs`. The front on the square was made by Gemini from photographs and is modelled by eye: 21 bays, entrance canopy, balconies, mansards with *MAGASIN DU NORD*, corner pavilions, the dome with clock, figures, lantern and spire (46 m). Claude then rebuilt the rest of the block to Bremerholm from the laser scan, because the first version had placed it by the aerial photo, which leans tall roofs east (see step 4), and had left the upper block floating 18 m up over a hole to the street. Now 71% of the block's roof is within 1 m of the scan and 81% within 2 m; most of the rest is wall edges and courtyards. Also added: windows on the south end wall in Vingårdstræde, lettering in place of plain gold strips (*MAGASIN DU NORD* on the north pavilion and over the entrance, *HOTEL DU NORD*, *TH. WESSEL & VETT.*), the sign on posts above Lille Kongensgade, and seated figures on the dome in place of blocks. Slate and glass roofs are no longer floodlit at night; the lantern still is.
