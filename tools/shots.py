@@ -66,6 +66,9 @@ VIEWS = {
     'charlottenborg_roof': ([182, 74, -84], [228, 11, -16], 48),
     'cars': ([700, 45, 560], [640, 12, 640], 45),
     'cars_low': ([630, 3.8, 629], [655, 3, 598], 52),
+    'cyclist': ([256.5, 8.15, 599.4], [252.2, 7.7, 602.2], 42),
+    'traffic': ([-217, 16, 1153], [-300, 6, 1072], 50),
+    'citybus': ([-316, 10.2, 1039], [-315, 8.35, 1056], 44),
     'hatchback': ([628, 3.5, 629], [632.2, 2.7, 629.8], 50),
     'estate': ([642, 4, 611], [646.6, 2.7, 612.1], 48),
     'van': ([631.5, 4, 584.6], [636.7, 2.9, 583.4], 48),
@@ -220,7 +223,11 @@ def main():
             for name, v in views.items(): print(f'{name:12} {g.ms(*v):5.1f} ms', flush=True)
         elif views:
             os.makedirs(OUT, exist_ok=True); paths = []
-            for name, v in views.items(): g.look(*v); paths.append(os.path.join(OUT, f'{name}{tag}.png')); g.shot(paths[-1])
+            for name, v in views.items():
+                # Keep the subject in frame regardless of how many other stills came first.
+                if name in ('cyclist', 'traffic', 'citybus'): g.js('__dbg.movers.previewTime=1.8')
+                g.look(*v); paths.append(os.path.join(OUT, f'{name}{tag}.png')); g.shot(paths[-1])
+                if name in ('cyclist', 'traffic', 'citybus'): g.js('delete __dbg.movers.previewTime')
             out = os.path.join(OUT, f'sheet{tag}.png'); sheet(paths, out, *((4, 700) if len(paths) > 8 else ())); print(out)
         for l in g.log: print('page:', l)
 

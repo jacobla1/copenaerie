@@ -1690,6 +1690,7 @@ async function generate(){
   buildTrees();
 
   buildMovers();
+  await buildTraffic();
   setLoad('Gathering cloud', 0.88); await tick();
   buildSky();
 
@@ -2134,21 +2135,232 @@ function alongPath(P, s, out){
   const f=(s-P.acc[lo])/Math.max(1e-6, P.acc[hi]-P.acc[lo]), a=P.p[lo], b=P.p[hi];
   out[0]=a[0]+(b[0]-a[0])*f; out[1]=a[1]+(b[1]-a[1])*f; out[2]=Math.atan2(b[1]-a[1], b[0]-a[0]); return out;
 }
-function bikeAt(T, x, z, a, frame, rider){
-  const ca=Math.cos(a), sa=Math.sin(a), Pt=(u,y)=>[x+ca*u, GROUND+y, z+sa*u], nx=-sa, nz=ca, tyre=[18,18,19];
-  const quad2=(q,c)=>{ quad(T, q, [nx,0,nz], c, 19, 0); quad(T, [q[3],q[2],q[1],q[0]], [-nx,0,-nz], c, 19, 0); };
-  for (const cu of [-0.55, 0.55]) for (let k=0;k<6;k++){ const a0=k/6*Math.PI*2, a1=(k+1)/6*Math.PI*2, R=0.34, r2=0.29;
-    quad2([Pt(cu+Math.cos(a0)*R, 0.34+Math.sin(a0)*R), Pt(cu+Math.cos(a1)*R, 0.34+Math.sin(a1)*R), Pt(cu+Math.cos(a1)*r2, 0.34+Math.sin(a1)*r2), Pt(cu+Math.cos(a0)*r2, 0.34+Math.sin(a0)*r2)], tyre); }
-  quad2([Pt(-0.55,0.32), Pt(0.42,0.36), Pt(0.42,0.42), Pt(-0.55,0.38)], frame);
-  quad2([Pt(-0.2,0.34), Pt(-0.16,0.34), Pt(-0.22,0.86), Pt(-0.27,0.86)], frame);
-  quad2([Pt(-0.22,0.78), Pt(0.42,0.82), Pt(0.42,0.87), Pt(-0.22,0.83)], frame);
-  quad2([Pt(0.42,0.34), Pt(0.47,0.34), Pt(0.5,1.0), Pt(0.45,1.0)], frame);
-  box(T, x+ca*0.48, z+sa*0.48, a+Math.PI/2, 0.3, 0.02, GROUND+0.98, GROUND+1.02, tyre);
-  if (rider){ // seated, leaning to the bars
-    box(T, x-ca*0.05, z-sa*0.05, a, 0.17, 0.2, GROUND+0.9, GROUND+1.5, rider);
-    box(T, x+ca*0.08, z+sa*0.08, a, 0.1, 0.1, GROUND+1.52, GROUND+1.76, [214,170,140]);
-    box(T, x+ca*0.02, z+sa*0.02, a, 0.12, 0.17, GROUND+0.42, GROUND+0.9, [40,44,56]);
+// Street scenery shares the city lighting, fog and shadows. Instance colour replaces
+// white paint. Mark lenses separately so plates and white paint stay dark at night.
+function roadBatch(g,count,lamps=false){
+  const {position:p,aCol:c,aInfo:info}=g.attributes;
+  if(lamps) for(let i=0;i<p.count;i++){
+    const r=c.array[3*i], b=c.array[3*i+2];
+    if(r===227 && b===212 && Math.abs(p.getZ(i))>.3) info.setY(i,1);
+    if(r===198 && b===32) info.setY(i,2);
+    if(r===255 && b===32) info.setY(i,3);
   }
+  const mat=moverMat(false);
+  mat.side=THREE.DoubleSide;
+  mat.vertexShader=mat.vertexShader.replace('vCol = aCol;', 'vCol = all(equal(aCol,vec3(1.0))) ? instanceColor : aCol;');
+  if(lamps) mat.fragmentShader=mat.fragmentShader.replace('col = mix(col, glass, win);',`
+    col = mix(col, glass, win);
+    if(seed==1.) col+=uNight*vec3(5.,4.6,3.8);
+    if(seed==2.) col+=uNight*vec3(2.8,.04,.01);
+    if(seed==3.) col+=vec3(1.,.43,.03);
+  `);
+  const m=new THREE.InstancedMesh(g,mat,count);
+  m.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  m.setColorAt(0,new THREE.Color());
+  const depth=new THREE.ShaderMaterial({side:THREE.DoubleSide,fragmentShader:FS_DEPTH,
+    vertexShader:'void main(){ gl_Position=projectionMatrix*viewMatrix*instanceMatrix*vec4(position,1.); }'});
+  const sm=new THREE.InstancedMesh(g,depth,0);
+  // Both scenes draw exactly the same instance buffers.
+  sm.instanceMatrix=m.instanceMatrix;
+  m.frustumCulled=sm.frustumCulled=false; scene.add(m); shadowScene.add(sm);
+  return {m,sm};
+}
+function roadInstance({m},matrix,col){
+  const i=m.count++;
+  m.setMatrixAt(i,matrix);
+  const a=m.instanceColor.array;
+  a[i*3]=col[0]/255; a[i*3+1]=col[1]/255; a[i*3+2]=col[2]/255;
+}
+function roadUpload({m,sm}){
+  sm.count=m.count; m.visible=sm.visible=m.count>0;
+  if(!m.count) return;
+  for(const a of [m.instanceMatrix,m.instanceColor]){
+    a.updateRange.count=m.count*a.itemSize; a.needsUpdate=true;
+  }
+}
+function cityBus(){
+  const T=new Tile(), yellow=[255,190,17], dark=[24,30,36], glass=[47,69,85], trim=[74,82,86];
+  const panel=(x,z,l,w,y,h,c)=>box(T,x,z,0,l,w,y,y+h,c);
+  panel(0,0,6.04,1.24,.22,.21,dark);
+  panel(0,0,6.085,1.275,.39,.66,yellow);
+  panel(0,0,6.08,1.27,1.05,1.64,dark);
+  panel(0,0,6.06,1.26,2.69,.2,yellow);
+  panel(-.55,0,5.25,1.07,2.89,.33,trim);
+  panel(-.55,0,5.13,1.02,3.22,.08,[166,174,175]);
+  for(const s of [-1,1]){
+    function face(x,w,y,h,c,depth=1.285){
+      const z=depth*s;
+      quad(T,[[x-w,y,z],[x+w,y,z],[x+w,y+h,z],[x-w,y+h,z]],[0,0,s],c,19,0);
+    }
+    for(const x of [-3.23,3.06]) parkedWheel(T,x,s*1.16,.5,s*.16,false);
+    for(let i=0;i<8;i++){
+      const x=-5.25+1.5*i;
+      if(s>0 && (i===0 || i===4 || i===7)){
+        face(x,.7,.25,2.39,dark);
+        for(const d of [-1,1]) face(x+d*.32,.28,.45,2,glass,1.3);
+      } else {
+        face(x,.69,1.12,1.4,glass);
+        face(x,.69,2.19,.035,trim,1.3);
+      }
+    }
+    for(let i=0;i<5;i++) face(-5.6,.33,1.15+i*.08,.036,dark,1.3);
+    panel(6.01,s*1.41,.08,.2,2.47,.07,dark);
+    panel(6.06,s*1.57,.09,.07,2.02,.5,dark);
+    panel(6.09,s*.96,.02,.19,.53,.18,[227,229,212]);
+    panel(-6.09,s*1.08,.02,.1,.49,.43,[198,34,32]);
+    panel(s*6.085,0,.014,.26,.45,.12,rim);
+  }
+  panel(6.085,0,.012,1.18,.92,1.42,glass);
+  panel(-6.085,0,.012,1.12,1.35,1.03,glass);
+  panel(6.09,0,.018,.8,.69,.095,dark);
+  panel(6.10,0,.018,1.14,.875,.045,trim);
+  for(let i=0;i<4;i++) panel(-6.09,0,.012,.82,.71+i*.07,.034,dark);
+  // Amber route display above the windscreen.
+  const digits=['1110111','0010101','0100111','0100101','0100101'];
+  digits.forEach((row,i)=>[...row].forEach((v,j)=>{
+    if(v==='1') panel(6.09,.96-j*.055,.014,.024,2.59-i*.052,.045,[255,165,32]);
+  }));
+  return T.mesh();
+}
+function roadHeight(x,z,bridges){
+  for(const b of bridges){
+    const s=(x-b.cx)*b.ux+(z-b.cz)*b.uz;
+    if(s<=b.pa || s>=b.pb) continue;
+    const w=deckWidth(b,s), t=(z-b.cz)*b.ux-(x-b.cx)*b.uz;
+    if(w && t>=w[0] && t<=w[1]) return deckTop(b,s);
+  }
+  return GROUND;
+}
+async function buildTraffic(){
+  // Traffic is scenery: without its routes the city still loads, only quieter.
+  let routes;
+  try { const res=await fetch('data/traffic.json'); if(!res.ok) throw new Error(res.status); routes=await res.json(); }
+  catch(e){ console.warn('no moving traffic:', e.message); return; }
+  const lanes=[];
+  for(const r of routes){
+    let x=0,z=0,length=0;
+    const points=[];
+    for(let i=1;i<r.length;i+=2){
+      const dx=r[i]/10,dz=r[i+1]/10;
+      x+=dx; z+=dz;
+      if(i>1) length+=Math.hypot(dx,dz);
+      points.push({x,z,s:length});
+    }
+    const bridges=SPANS.filter(b=>points.some(p=>Math.hypot(p.x-b.cx,p.z-b.cz)<b.pb-b.pa+25));
+    const seed=hash(x*.73+z*.43), speed=8+2*r[0]+2*seed, gap=62+24*hash(z);
+    const X=points.map(p=>p.x), Z=points.map(p=>p.z);
+    lanes.push({points,length,bridges,speed,gap,phase:seed*gap,seed,
+      x0:Math.min(...X)-450,x1:Math.max(...X)+450,z0:Math.min(...Z)-450,z1:Math.max(...Z)+450});
+  }
+  movers.traffic={lanes,batches:[0,1,2,3].map(i=>roadBatch(parkedCar(i),256,true)).concat(roadBatch(cityBus(),64,true))};
+}
+function lanePoint(lane,s,out){
+  const a=lane.points;
+  let lo=0, hi=a.length-1;
+  while(hi-lo>1){ const mid=(lo+hi)>>1; if(a[mid].s<s) lo=mid; else hi=mid; }
+  const p=a[lo], q=a[hi], k=(s-p.s)/(q.s-p.s);
+  const x=p.x+(q.x-p.x)*k,z=p.z+(q.z-p.z)*k;
+  return out.set(x,roadHeight(x,z,lane.bridges),z);
+}
+const roadMatrix=new THREE.Matrix4(), roadFront=new V3(),roadBack=new V3(),roadSide=new V3(),roadUp=new V3(),roadCentre=new V3();
+function roadPose(front,back){
+  roadCentre.addVectors(front,back).multiplyScalar(.5);
+  front.sub(back).normalize();
+  roadSide.set(-front.z,0,front.x).normalize();
+  roadUp.crossVectors(roadSide,front);
+  return roadMatrix.makeBasis(front,roadUp,roadSide).setPosition(roadCentre);
+}
+function updateTraffic(){
+  if(!movers.traffic) return;
+  // shots.py can hold street scenery at a known instant for close-ups.
+  const {lanes,batches}=movers.traffic, cam=camera.position, time=movers.previewTime??T;
+  for(const {m} of batches) m.count=0;
+  // Fixed spacing along each lane leaves room for a bus. Entering
+  // or leaving the camera's range doesn't reset anyone's position.
+  for(const lane of lanes){
+    if(cam.x<lane.x0 || cam.x>lane.x1 || cam.z<lane.z0 || cam.z>lane.z1) continue;
+    const {length,gap,speed,phase,seed}=lane, travel=time*speed+phase;
+    for(let j=Math.ceil(-travel/gap);;j++){
+      const s=travel+j*gap; if(s>length) break;
+      lanePoint(lane,s,roadCentre);
+      const dx=roadCentre.x-cam.x,dz=roadCentre.z-cam.z;
+      if(dx*dx+dz*dz>450*450 || parkedHidden(roadCentre.x,roadCentre.z)) continue;
+      const r=hash(seed*37+j), type=length>500 && r<.075?4:r<.55?0:r<.86?1:r<.97?2:3;
+      const axle=type===4?3.15:type===0?1.31:1.36, group=batches[type];
+      if(group.m.count>=group.m.instanceMatrix.count) continue;
+      const matrix=roadPose(lanePoint(lane,s+axle,roadFront),lanePoint(lane,s-axle,roadBack));
+      const col=type===3?[31,36,43]:CAR_COLS[Math.floor(hash(j+seed)*CAR_COLS.length)];
+      roadInstance(group,matrix,col);
+    }
+  }
+  batches.forEach(roadUpload);
+}
+function bikeAt(){
+  // Same bike and saddle as in the racks. The upper body and arms are rigid
+  // in the bike's frame, the legs are four moving parts on each side.
+  const T=new Tile(), skin=[215,161,122], trousers=[44,48,62];
+  function sleeve(x,y,u,v,z,r){
+    const l=Math.hypot(u-x,v-y), a=(y-v)*r/l,b=(u-x)*r/l;
+    const ring=(x,y)=>[[x+a,y+b,z-r],[x-a,y-b,z-r],[x-a,y-b,z+r],[x+a,y+b,z+r]];
+    const A=ring(x,y),B=ring(u,v);
+    for(let i=0;i<4;i++){
+      const j=(i+1)%4;
+      quad(T,[A[i],A[j],B[j],B[i]],[A[i][0]-x,A[i][1]-y,A[i][2]-z],paint,19,0);
+    }
+    quad(T,A,[x-u,y-v,0],paint,19,0); quad(T,B,[u-x,v-y,0],paint,19,0);
+  }
+  box(T,-.265,0,0,.135,.153,.94,1.08,trousers);
+  sleeve(-.26,1.04,-.055,1.45,0,.166);
+  for(const s of [-1,1]){
+    sleeve(-.09,1.42,.09,1.16,s*.194,.056);
+    sleeve(.09,1.16,.33,1.1,s*.205,.047);
+    ball(T,.35,1.085,s*.205,.052,skin,19,6);
+  }
+  box(T,-.035,0,0,.065,.067,1.4,1.56,skin);
+  ball(T,.012,1.605,0,.124,skin,19,8);
+  lathe(T,0,0,[[.132,1.63],[.128,1.71],[.08,1.76],[.001,1.78]],8,[39,42,49],19);
+  const limb=new Tile();
+  box(limb,0,0,0,.5,.5,-.5,.5,paint);
+  quad(limb,[[-.5,-.5,-.5],[.5,-.5,-.5],[.5,-.5,.5],[-.5,-.5,.5]],[0,-1,0],paint,19,0);
+  const n=movers.riders.length;
+  movers.bikes=[roadBatch(parkedBike(false),n),roadBatch(T.mesh(),n),roadBatch(limb.mesh(),8*n)];
+}
+const jointMatrix=new THREE.Matrix4();
+function pedal(r,pose,distance){
+  const [bike,body,legs]=movers.bikes;
+  roadInstance(bike,pose,r.frame); roadInstance(body,pose,r.jacket);
+  function link(x,y,u,v,z,h,w,col){
+    const dx=u-x,dy=v-y,k=h/Math.hypot(dx,dy);
+    jointMatrix.set(dx,-dy*k,0,(x+u)/2, dy,dx*k,0,(y+v)/2, 0,0,w,z, 0,0,0,1);
+    roadInstance(legs,jointMatrix.premultiply(pose),col);
+  }
+  // 5.2 metres travelled per crank turn. Solve the knee as the forward
+  // intersection of two 43 cm circles centred at hip and ankle.
+  const angle=(distance/5.2+r.s0)*Math.PI*2;
+  for(const side of [-1,1]){
+    const x=-.15+side*.165*Math.cos(angle), y=.3-side*.165*Math.sin(angle);
+    const dx=x-.045+.265, dy=y+.075-1.02, k=Math.sqrt(Math.max(0,.43**2/(dx*dx+dy*dy)-.25));
+    const u=-.265+dx*.5-dy*k,v=1.02+dy*.5+dx*k,z=side*.116;
+    link(-.265,1.02,u,v,z,.13,.115,[44,48,62]);
+    link(u,v,x-.045,y+.075,z,.094,.084,[52,57,71]);
+    link(x-.11,y+.042,x+.12,y+.042,z,.084,.093,tyre);
+    link(-.15,.3,x,y,side*.063,.024,.024,rim);
+  }
+}
+function updateRiders(){
+  for(const {m} of movers.bikes) m.count=0;
+  for(const r of movers.riders){
+    const {b,dir}=r, L=b.pb-b.pa+10, distance=(movers.previewTime??T)*r.speed;
+    const u=(distance/L+r.s0)%1, s=dir>0?b.pa-5+u*L:b.pb+5-u*L;
+    const x=b.cx+b.ux*s-b.uz*r.lane,z=b.cz+b.uz*s+b.ux*r.lane;
+    if(Math.hypot(camera.position.x-x,camera.position.z-z)>360) continue;
+    const height=t=>t<=b.pa ? b.west||GROUND : deckTop(b,t);
+    const d=.56*dir;
+    roadFront.set(x+b.ux*d,height(s+d),z+b.uz*d);
+    roadBack.set(x-b.ux*d,height(s-d),z-b.uz*d);
+    pedal(r,roadPose(roadFront,roadBack),distance);
+  }
+  movers.bikes.forEach(roadUpload);
 }
 function buildMovers(){
   movers = { ferries:[], riders:[], gulls:null, gullData:[] };
@@ -2177,12 +2389,12 @@ function buildMovers(){
     const w=deckWidth(b, (b.pa+b.pb)/2); if (!w || w[1]-w[0]<5) continue;
     const n=Math.min(6, 1+Math.floor(L/30));
     for (let k=0;k<n;k++){
-      const dir=k%2 ? 1 : -1, lane=(w[0]+w[1])/2 + dir*Math.min(2.2, (w[1]-w[0])*0.25);
-      const g=localMesh(T=>bikeAt(T, 0, 0, 0, hex3([0x1d1f22,0x6b1e1e,0x1f3550,0xd0d0cc][k%4]), jackets[(k*7+Math.floor(Math.abs(b.cx)))%jackets.length]));
-      const m=new THREE.Mesh(g, moverMat(false)); m.frustumCulled=false; scene.add(m);
-      movers.riders.push({ m, b, dir, lane, s0:hash(b.cx*0.13+k*1.7), speed:4+hash(k+b.cz)*2.5 });
+      const dir=k%2 ? 1 : -1, lane=(w[0]+w[1])/2+dir*(w[1]-w[0])*.39;
+      const frame=hex3([0x1d1f22,0x6b1e1e,0x1f3550,0xd0d0cc][k%4]), jacket=jackets[(k*7+Math.floor(Math.abs(b.cx)))%jackets.length];
+      movers.riders.push({frame,jacket,b,dir,lane,s0:hash(b.cx*.13+k*1.7),speed:4+hash(k+b.cz)*2.5});
     }
   }
+  bikeAt();
   // gulls: circling over the harbour and canals, flapping now and then
   const gg=new THREE.BufferGeometry(), V=[], N=[], C=[], W=[], I=[], WIN=[], INF=[];
   const pv=(x,y,z,c,w)=>{ V.push(x,y,z); N.push(0,1,0); C.push(...c); W.push(w); WIN.push(0,10,3,0); INF.push(19,0,0,0); return V.length/3-1; };
@@ -2210,12 +2422,8 @@ function updateMovers(){
     f.m.position.set(_mv[0], Math.sin(T*0.9+f.s0*9)*0.06, _mv[1]); f.m.rotation.set(0, -yaw, Math.sin(T*0.7+f.s0)*0.01);
     waterMat.uniforms.uWake.value[i].set(_mv[0], _mv[1], yaw, Math.min(150, back ? 2*L-s-L : s));   // as long as the way since it last turned
   });
-  for (const r of movers.riders){
-    const b=r.b, L=b.pb-b.pa+10, u=(T*r.speed/L + r.s0) % 1, s=r.dir>0 ? b.pa-5+u*L : b.pb+5-u*L;
-    const x=b.cx+b.ux*s-b.uz*r.lane, z=b.cz+b.uz*s+b.ux*r.lane, y=(s>b.pa && s<b.pb ? deckTop(b, s) : s<=b.pa && b.west || GROUND)-GROUND;
-    const yaw=Math.atan2(b.uz*r.dir, b.ux*r.dir);
-    r.m.position.set(x, y, z); r.m.rotation.set(0, -yaw, 0);
-  }
+  updateRiders();
+  updateTraffic();
   const G=movers.gulls;
   movers.gullData.forEach((d,k)=>{
     const a=d.ph+T*d.w, x=d.cx+Math.cos(a)*d.r, z=d.cz+Math.sin(a)*d.r, y=d.y+Math.sin(T*0.3+d.ph)*2;

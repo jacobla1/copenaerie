@@ -15,7 +15,7 @@ Status: `[ ]` to do, `[x]` done. Update this file in the same commit as the work
 
 The suggestion applies unless decided otherwise.
 
-- [ ] **Moving traffic?** Suggested: yes, cars and city buses on the main streets only, as scenery the glider can't crash into.
+- [x] **Moving traffic** on main streets only. Cars and city buses are scenery the glider can fly through.
 - [ ] **How much of Kongens Nytorv?** Suggested: the statue, the square and three building fronts (Hotel d'Angleterre, Magasin du Nord, Charlottenborg).
 - [ ] **Order?** Suggested: as listed. If phones matter most, do vehicles first.
 
@@ -72,10 +72,25 @@ Full mode draws 20,984 parked cars and 10,577 bicycles. Lite mode still omits bo
 - [x] Hatchback, estate, van and taxi with round wheels, lights and windows
 - [x] City bike and cargo tricycle
 - [ ] Simpler versions for far away; try cars in lite mode
-- [ ] Cyclists with pedalling legs
+- [x] Cyclists with pedalling legs
 - [ ] More detailed harbour buses
 - [ ] Rigging and deck details on Nyhavn's ships
-- [ ] City buses and moving traffic on the main streets (see open decisions)
+- [x] City buses and moving traffic on the main streets
+
+### Moving traffic checks, 17 December 2026
+
+Three alternating pairs against HEAD at 1400 × 900 in headless Chrome. Median milliseconds per frame, with the same camera for each pair.
+
+| View | Full HEAD | Full new | Lite HEAD | Lite new |
+|---|---:|---:|---:|---:|
+| traffic | 9.0 | 9.0 | 7.8 | 7.8 |
+| citybus | 5.6 | 5.5 | 4.5 | 4.5 |
+| cyclist | 7.0 | 7.0 | 5.9 | 5.9 |
+| cars_low | 7.5 | 7.5 | 6.6 | 6.6 |
+| nyhavn | 10.1 | 10.2 | 9.4 | 9.3 |
+| high | 8.9 | 8.8 | 7.9 | 7.8 |
+
+Using the same buffer and texture count as below, geometry fell from 299.44 to 299.20 MB full and from 224.71 to 224.48 MB lite. Texture and render buffer sizes stayed at 571.07 and 282.29 MB respectively. Sharing the rider meshes more than paid for the traffic buffers. Keep moving vehicles in lite given the memory saving and unchanged frame times in desktop Chrome. Physical phones remain untested.
 
 ### Parked vehicle checks, 17 December 2026
 
@@ -144,6 +159,7 @@ Today: the windows are good, but walls are plain and some are blank.
 
 ## Log
 
+- **2026-12-17:** Bridge cyclists pedal with their speed. Added instanced cars and yellow electric city buses on 80 directed OpenStreetMap routes in full and lite, with deck slopes and night lights. Moving traffic has no collisions or junction control.
 - **2026-12-17:** Parked cars and bicycles drawn as instances of six shared models (hatchback, estate, van, taxi, city bike, cargo bike), built by Codex: 130 MB less graphics memory at the same speed. They are now solid to the glider, about as high as they look. Details under step 2.
 - **2026-12-16:** Kongens Nytorv Metro surface parts checked against post-2019 photographs, the 10 cm 2025 orthophoto, 2025 oblique photos, BBR records and the 0.4 m laser scan, and rebuilt in `index.html` (leaving `NYT.lift`, the statue, garden, trees, kiosk, food stand and surrounding buildings untouched). Rebuilt the two 2019 Cityringen (M3/M4) sunken stairwells (`metro_w` at 79.5, 0.55 and `metro_se` moved 4.2 m east to its real site at 168.25, 28.25) with watertight granite steps in two flights and a mid-landing, grey granite parapets with raised stainless-steel rails on posts, twin/single central stainless handrails, recessed softly-lit underground concourse portals (kind 13/18, no white glowing surfaces), interior lintel M emblems, openings cut exactly in the `groundMat` shader, and cantilevered dark-grey M-totem poles at their real corners. Replaced the misidentified raised glowing "SE Metro glass skylight" at (168.9, -11.5) — shown by the laser scan (0.00 m height) and 2025 obliques to be a flush dark-metal ventilation grille — with flush non-glowing (`kind 19`) 7×2 steel grating, plus the two smaller matching SW flush ventilation grilles at (110.9, -4.4) and (103.5, 1.5). Added the missing 2002 M1/M2 Kongens Nytorv Metro surface ensemble outside Magasin du Nord (Kongens Nytorv 13) and Danske Bank: four KHR glass pyramid skylights with brushed-steel ribs, apex caps, hollow dark wells (softly amber-lit at night) and daylight-prism columns, two see-through M1/M2 glass lift pavilions, the frameless glass-balustrade sunken stairwell by Danske Bank, its adjacent ventilation grille and M-totem poles, sharing one `paneMat` mesh and updating `H2` collisions and night ground light pools. Built by Gemini, then checked and corrected (the street's cut-outs, the grille's place and angle). Still simplified: the stairs go down about 2 m, not the real 3.4–3.9 m, because the water plane is at y = 0; the pyramids' height is by eye; the plain box at (90, 116) outside Magasin is a real structure that still needs a model.
 - **2026-12-15:** Charlottenborg Palace (Ewert Janssen & Lambert van Haven, 1672–83; Kongens Nytorv 1) built by hand in `buildCharlottenborg` (`index.html`), reusing the shared helpers (`blockRing`, `setBlockCol`, `ridgeRoof`, `archPts`); its old BBR 2-ring record and chimneys are hidden in `tools/build.mjs`, leaving neighbouring Harsdorffs Hus (Kongens Nytorv 3–5, 1780) and Kunsthal Charlottenborg (Nyhavn 2, 1883) untouched. Every footprint, courtyard wall, roof ridge, hip, chimney and height is measured from the 0.4 m laser scan and BBR outline: 49.3 × 59.3 m red-brick Dutch Baroque quadrangle enclosing an open 31.7 × 34.3 m courtyard (left open in `H2` so the glider can fly into it), two projecting corner pavilions under low-pitched green copper roofs and sandstone balustrades (14.65→15.45 m), steep dark charcoal pantile roofs (14.55→18.92 m) with front-to-back dormers and 10 plastered chimneys, and the lower east wing (10.55→13.10 m) with its 3-bay sandstone Tuscan arcade and curved green copper pavilion and octagonal cupola (17.1 m). Window rhythm, portal, balcony, pilasters and ornament are modelled by eye from the 2025 oblique photos. Against the 0.4 m laser scan, about 87% of the footprint is within 1 m and 93% within 2 m (median error 0.25 m). Built by Gemini; Claude then joined the cornices at the corners and added them along the south wall and above the east wing, where they were missing. All roofs (dark tile and green copper) use kind 12 (no night glow); the Kongens Nytorv front is floodlit (kind 13) while Nyhavn, south, east and courtyard wings use un-floodlit kind 4.

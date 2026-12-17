@@ -6,7 +6,7 @@ This is the city sibling of [Aerie](https://github.com/jacobla1/aerie). The glid
 
 ## Run
 
-The page loads `data/city.json`, `data/roofs.bin.gz`, `data/gefion.bin.gz`, `data/christian5.bin.gz` and the aerial photo tiles in `data/ortho/`, so serve the folder over HTTP rather than opening the file directly:
+The page loads `data/city.json`, `data/traffic.json`, `data/roofs.bin.gz`, `data/gefion.bin.gz`, `data/christian5.bin.gz` and the aerial photo tiles in `data/ortho/`, so serve the folder over HTTP rather than opening the file directly:
 
 ```sh
 python3 -m http.server 8765
@@ -23,7 +23,7 @@ python3 -m http.server 8765
 - **M** toggles sound
 - **N** switches between dusk and night
 
-Phones and tablets get a lighter city so the browser doesn't run out of graphics memory: no kerbs, parked cars or bikes, half-resolution aerial photo tiles and smaller shadow maps. Add `?lite=1` or `?lite=0` to the URL to force either version.
+Phones and tablets get a lighter city so the browser doesn't run out of graphics memory: no kerbs, parked cars or bikes, half-resolution aerial photo tiles and smaller shadow maps. Moving traffic and pedalling cyclists remain visible. Add `?lite=1` or `?lite=0` to the URL to force either version.
 
 Append `#debug` to the URL to expose `window.__step(seconds)`, `window.__dbg.look(position, target, fov)` and `window.__dbg.place(position, yaw)` for stepping the simulation, framing stills and dropping the glider anywhere (for example just short of a bridge). Set `window.__hold = true` to pause the normal frame loop.
 
@@ -38,6 +38,7 @@ Append `#debug` to the URL to expose `window.__step(seconds)`, `window.__dbg.loo
 | ~17,900 trees with height and crown area | kbhkort layer `automatisk_detekterede_traeer_kk_beta` |
 | Towers, spires and domes (Christiansborg, City Hall, Vor Frelsers Kirke, the Marble Church and others), plus building and roof colours where tagged | OpenStreetMap via the Overpass API |
 | Bridge outlines and the roads across them, which set each deck's direction | OpenStreetMap (`man_made=bridge`, ways tagged `bridge`) |
+| Moving cars and city buses | OpenStreetMap via Overpass, `osm_streets.json` (primary, secondary and tertiary ways, including direction, access and lane tags where available) |
 | ~740 km of kerb lines and ~5,900 street posts (lamp, sign and signal masts) | GeoDanmark `VEJKANT` and `MAST`, read from Klimadatastyrelsen's GeoDanmark map service and traced back into lines and points |
 | Squares and pedestrian areas (cobbles), parking areas and bicycle parking | OpenStreetMap (`place=square`, `highway=pedestrian`, `amenity=parking`, `amenity=bicycle_parking`) |
 
@@ -73,6 +74,10 @@ At street level, kerbs follow GeoDanmark's kerb lines, with the road side worked
 
 The models use approximate dimensions from the [hatchback](https://www.volkswagen.co.uk/en/new/golf/golf-dimensions.html), [estate](https://www.volkswagen.co.uk/en/new/golf-estate/golf-estate-dimensions.html), [short van](https://www.fordservicecontent.com/Ford_Content/Catalog/owner_information/2KF012720AG-202507-en_GBR.pdf#page=457), [saloon](https://www.mercedes-benz.co.uk/passengercars/models/saloon/c-class/overview.html), [Danish bicycle parking manual](https://www.celis.dk/Bicycle_Parking_Manual_Screenversion.pdf#page=32) and [three-wheel cargo bike](https://www.christianiabikes.com/en/classic/) specifications. The car bodies are 4.28, 4.63, 4.50 and 4.70 m long respectively. The city bike is 1.80 m long and the cargo bike about 2.06 m. Shapes, colours and proportions of the details are by eye from photographs of [parked cars on Strædet](https://www.magasinetkbh.dk/indhold/biler-ud-baenke-blomster-ind-middelalderbyen), [a Copenhagen taxi](https://www.getyourguide.com/explorer/copenhagen-ttd12/how-to-get-around-in-copenhagen/) and [a cargo bike in Copenhagen](https://www.hygglo.dk/i/184-rent-a-christiania-bike). Model frequencies are artistic choices.
 
+Moving cars and city buses follow 80 directed routes covering 83.6 km, counting each direction separately. `tools/traffic.mjs` joins through streets, keeps traffic on the right and adjusts lane offsets for parked cars. The street extract contains primary and tertiary ways, with no secondary ways in this area. The renderer samples bridge height at both axles. One speed and fixed spacing per lane keep following vehicles apart. Speeds, spacing and vehicle mix are illustrative. There are no traffic signals, turning rules or timetables, so cross traffic can overlap. Moving vehicles are scenery the glider can fly through.
+
+The yellow single-decker uses [published electric bus dimensions](https://en.yutong.com/products/E12.shtml) of 12.17 × 2.55 × 3.30 m. The window band, doors, roof equipment, mirrors and amber display are modelled by eye from [a Copenhagen fleet photograph](https://www.busportal.cz/clanek/dalsi-elektricke-autobusy-man-pro-kodan-18806) and [the electric buses at Skovlunde](https://upload.wikimedia.org/wikipedia/commons/7/7c/Opening_of_electric_buses_at_Skovlunde_Station_12.jpg). The display is decorative. Cyclists on bridges share the city bike model, with arms reaching the bars and knees bending to follow the pedals. They travel 5.2 m per crank turn, an assumed fixed gear.
+
 Squares, pedestrian areas and the quays are cobbled close up. The quays have granite coping and iron bollards, and Nyhavn has café tables under market umbrellas. This street detail is drawn only within about 600 m of the camera. Harbour buses run down the inner harbour, cyclists cross the longer bridges, and gulls circle over the water. Press N, or the Dusk button, for the same lap at night: lit windows, floodlit landmarks, pools of lamplight and stars.
 
 The water's waves come from one repeating texture, baked at start-up and laid over itself at five sizes. Canals lie calm between their quays and the open harbour is ruffled by gusts, going by how much water surrounds each point. The city is drawn mirrored below the surface, and the reflection's depth sets how far the waves throw it: a quay stays sharp at the waterline while houses behind it break into streaks. Waves too small to see still count as roughness, which widens the sun's path and keeps distant water from shimmering. Harbour buses trail foam and a V of waves. Beyond the map's north and south edges the harbour runs on between made-up coasts.
@@ -96,10 +101,13 @@ python3 tools/fetch_geodk.py    # GeoDanmark kerb lines and masts into tools/raw
 node tools/build.mjs            # first pass writes tools/raw/walls.json
 python3 tools/facades_dk.py     # facade colours into tools/raw/facades.json
 node tools/build.mjs            # writes data/city.json (3.8 MB, 1.3 MB gzipped) and data/roofs.bin.gz (4.1 MB)
+node tools/traffic.mjs          # reads tools/raw/osm_streets.json and data/city.json, writes data/traffic.json (32 kB)
 node tools/gefion.mjs           # sculpts the Gefion Fountain's bronze into data/gefion.bin.gz (0.4 MB); needs no downloads
 node tools/christian5.mjs       # sculpts Christian V and the four plinth figures into data/christian5.bin.gz (0.4 MB); needs no downloads
 node tools/course.mjs           # checks the race course against the roofs and draws tools/raw/course*.png
 ```
+
+Pass the path to `osm_streets.json` as the first argument to `node tools/traffic.mjs` to use an external download. This step can run independently with the existing `data/city.json`.
 
 Without the height model, `build.mjs` still runs and every roof stays generated.
 
