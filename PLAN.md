@@ -73,8 +73,8 @@ Full mode draws 20,984 parked cars and 10,577 bicycles. Lite mode still omits bo
 - [x] City bike and cargo tricycle
 - [ ] Simpler versions for far away; try cars in lite mode
 - [x] Cyclists with pedalling legs
-- [ ] More detailed harbour buses
-- [ ] Rigging and deck details on Nyhavn's ships
+- [x] More detailed harbour buses
+- [x] Rigging and deck details on Nyhavn's ships
 - [x] City buses and moving traffic on the main streets
 
 ### Moving traffic checks, 17 December 2026
@@ -159,6 +159,7 @@ Today: the windows are good, but walls are plain and some are blank.
 
 ## Log
 
+- **2026-12-17:** Electric Damen Ferry 2306 E3 harbour buses (23.3 × 6.0 m, Movia yellow with green electric stripe, stepped smoked glazing, forward-raked wheelhouse, open bow deck and Dannebrog) and 20 Nyhavn vessels (placed from the 10 cm 2025 aerial photo and 0.4 m laser scan, with tapered masts, spars, furled sails, deckhouses, bulwarks, fenders, matte standing rigging and solid masts in `H2`) built by Gemini in `index.html`, with no measurable frame-time regression.
 - **2026-12-17:** Bridge cyclists pedal with their speed. Added instanced cars and yellow electric city buses on 80 directed OpenStreetMap routes in full and lite, with deck slopes and night lights. Moving traffic has no collisions or junction control.
 - **2026-12-17:** Parked cars and bicycles drawn as instances of six shared models (hatchback, estate, van, taxi, city bike, cargo bike), built by Codex: 130 MB less graphics memory at the same speed. They are now solid to the glider, about as high as they look. Details under step 2.
 - **2026-12-16:** Kongens Nytorv Metro surface parts checked against post-2019 photographs, the 10 cm 2025 orthophoto, 2025 oblique photos, BBR records and the 0.4 m laser scan, and rebuilt in `index.html` (leaving `NYT.lift`, the statue, garden, trees, kiosk, food stand and surrounding buildings untouched). Rebuilt the two 2019 Cityringen (M3/M4) sunken stairwells (`metro_w` at 79.5, 0.55 and `metro_se` moved 4.2 m east to its real site at 168.25, 28.25) with watertight granite steps in two flights and a mid-landing, grey granite parapets with raised stainless-steel rails on posts, twin/single central stainless handrails, recessed softly-lit underground concourse portals (kind 13/18, no white glowing surfaces), interior lintel M emblems, openings cut exactly in the `groundMat` shader, and cantilevered dark-grey M-totem poles at their real corners. Replaced the misidentified raised glowing "SE Metro glass skylight" at (168.9, -11.5) — shown by the laser scan (0.00 m height) and 2025 obliques to be a flush dark-metal ventilation grille — with flush non-glowing (`kind 19`) 7×2 steel grating, plus the two smaller matching SW flush ventilation grilles at (110.9, -4.4) and (103.5, 1.5). Added the missing 2002 M1/M2 Kongens Nytorv Metro surface ensemble outside Magasin du Nord (Kongens Nytorv 13) and Danske Bank: four KHR glass pyramid skylights with brushed-steel ribs, apex caps, hollow dark wells (softly amber-lit at night) and daylight-prism columns, two see-through M1/M2 glass lift pavilions, the frameless glass-balustrade sunken stairwell by Danske Bank, its adjacent ventilation grille and M-totem poles, sharing one `paneMat` mesh and updating `H2` collisions and night ground light pools. Built by Gemini, then checked and corrected (the street's cut-outs, the grille's place and angle). Still simplified: the stairs go down about 2 m, not the real 3.4–3.9 m, because the water plane is at y = 0; the pyramids' height is by eye; the plain box at (90, 116) outside Magasin is a real structure that still needs a model.

@@ -2362,21 +2362,116 @@ function updateRiders(){
   }
   movers.bikes.forEach(roadUpload);
 }
+// Damen Ferry 2306 E3 electric Copenhagen harbour bus (23.3 x 6.0 m, 2020–present: Bryggen, Holmen, Nordhavn, etc.),
+// modelled from photographs (Movia yellow superstructure & roof with twin grey solar/non-slip strips, black lower hull
+// and wrap-around fender, green electric band, stepped panoramic windows, forward-raked wheelhouse, open bow deck).
+function harbourBusMesh(T){
+  const yel=[238,178,22], yelD=[198,144,18], blk=[28,30,34], grn=[36,158,66], dk=[56,60,64], rfG=[72,76,82];
+  const wht=[232,232,228], mul=[26,30,34], glz=[58,56,52], brg=[32,40,50], seat=[30,34,40], buoy=[224,78,34];
+  const B=(x0,x1,z0,z1,y0,y1,c,k=19)=>box(T,(x0+x1)/2,(z0+z1)/2,0,(x1-x0)/2,(z1-z0)/2,y0,y1,c,k);
+  const pr=(pts,y0,y1,c,k=19)=>{
+    const r=new Float32Array(pts.flat());
+    if (ringArea(r)<0){ const q=pts.slice().reverse(); r.set(q.flat()); }
+    walls(T, r, y0, y1, c, k, 0.2, 3, 0); cap(T, [r], y1, c, k, 0);
+  };
+  // 1. Shaped lower black steel hull (-0.55..0.72), yellow freeboard (0.72..1.38) & heavy wrap-around black fender
+  const hull=[[-11.6,-2.55],[-11.1,-2.95],[9.2,-2.95],[11.2,-2.45],[11.65,-1.85],[11.65,1.85],[11.2,2.45],[9.2,2.95],[-11.1,2.95],[-11.6,2.55]];
+  const fend=[[-11.72,-2.60],[-11.18,-3.06],[9.25,-3.06],[11.30,-2.52],[11.76,-1.90],[11.76,1.90],[11.30,2.52],[9.25,3.06],[-11.18,3.06],[-11.72,2.60]];
+  pr(hull, -0.55, 0.72, blk, 19);
+  pr(hull, 0.72, 1.38, yel, 19);
+  pr(fend, 0.98, 1.22, blk, 19);
+  for (const s of [-1,1]) B(11.60, 11.88, s*0.65-0.22, s*0.65+0.22, 0.55, 1.65, blk);          // twin bow push-fenders
+  // 2. Open bow boarding & bicycle deck (x = +6.2..+11.55) with recessed gangway gates, handrails & white charging nose
+  B(6.1, 11.1, -2.55, 2.55, 1.20, 1.38, dk);
+  for (const s of [-1,1]){
+    const z0=s<0?-2.92:2.68, z1=s<0?-2.68:2.92;
+    B(5.6, 7.45, z0, z1, 1.36, 2.12, yel);                                                      // aft bow bulwark
+    B(7.45, 9.35, z0, z1, 1.36, 1.56, yel);                                                     // low boarding gate sill
+    B(9.35, 10.65, z0, z1, 1.36, 2.12, yel);                                                    // forward bow bulwark
+    const zr=s*2.80;
+    B(5.6, 10.65, zr-0.03, zr+0.03, 2.18, 2.24, blk);                                           // bow deck top rail
+    for (const rx of [6.0, 7.42, 9.38, 10.58]) B(rx-0.025, rx+0.025, zr-0.025, zr+0.025, 1.54, 2.20, blk);
+    // neat orange lifebuoy ring hung inside the aft bow bulwark rail
+    B(6.40, 6.84, s*2.62-0.04, s*2.62+0.04, 1.58, 2.02, buoy);
+    B(6.52, 6.72, s*2.62-0.05, s*2.62+0.05, 1.70, 1.90, yel);
+  }
+  B(10.45, 11.45, -1.65, 1.65, 1.36, 2.05, wht);                                                // bow charging / mooring nose
+  B(10.55, 11.35, -1.55, 1.55, 2.05, 2.14, dk);
+  // 3. Passenger saloon (-11.45..+5.85): iconic stepped yellow sill, green electric stripe & tinted saloon glazing
+  // Dark seat-back band in lower 25% (kind 19) + dark smoky glazing above (kind 14: glossy dark in dusk, warm lit at night)
+  B(-11.40, 5.72, -2.62, 2.62, 1.38, 1.92, seat, 19);
+  B(-11.40, 5.72, -2.62, 2.62, 1.92, 3.04, glz, 14);
+  // Forward saloon bulkhead facing open bow deck: yellow flanks + double sliding glass boarding doors
+  for (const s of [-1,1]) B(5.68, 6.22, s<0?-2.90:1.78, s<0?-1.78:2.90, 1.36, 3.06, yel);
+  B(5.72, 6.08, -1.82, 1.82, 2.90, 3.06, mul);                                                  // sliding door lintel
+  for (const zd of [-1.78, -0.04, 0.04, 1.78]) B(5.72, 6.04, zd-0.05, zd+0.05, 1.38, 2.94, mul);
+  B(5.76, 5.96, -1.78, 1.78, 1.38, 1.72, mul);                                                  // sliding door kick-plate
+  // horizontal yellow sill skirting: low aft (-11.45..-1.0), 45 deg diagonal step (-1.0..+0.25), higher forward (+0.25..+4.15)
+  for (const s of [-1,1]){
+    const zi=s<0?-2.92:2.66, zo=s<0?-2.66:2.92, zf=s*2.92;
+    B(-11.45, -1.0, zi, zo, 1.36, 1.54, yel);
+    B(0.25, 4.15, zi, zo, 1.36, 2.14, yel);
+    B(4.15, 5.65, zi, zo, 1.24, 3.06, grn);                                                     // green "Vi sejler på el" stripe
+    B(5.65, 6.25, zi, zo, 1.36, 3.06, yel);                                                     // front cabin corner pillar
+    // 45 deg diagonal yellow step wedge from x=-1.0 (y=1.54) up to x=+0.25 (y=2.14)
+    quad(T, [[-1.0,1.36,zf],[0.25,1.36,zf],[0.25,2.14,zf],[-1.0,1.54,zf]], [0,0,s], yel, 19, 0);
+    quad(T, [[-1.0,1.54,zf],[0.25,2.14,zf],[0.25,2.14,s*2.62],[-1.0,1.54,s*2.62]], [0,1,0], yelD, 19, 0);
+    // dark vertical saloon window mullions + dark top lintel & slender horizontal transom bar
+    B(-11.45, 4.18, s*2.72-0.06, s*2.72+0.06, 2.94, 3.06, mul);
+    B(-11.45, 4.18, s*2.68-0.04, s*2.68+0.04, 2.66, 2.72, mul);                                 // hopper window transom
+    for (let x=-11.35; x<=4.1; x+=1.38){
+      const yBot = x<-0.9 ? 1.52 : x<0.3 ? 1.84 : 2.12;
+      B(x-0.055, x+0.055, s*2.76-0.07, s*2.76+0.07, yBot, 3.02, mul);
+    }
+    B(-11.45, 6.25, s*2.93-0.02, s*2.93+0.02, 1.30, 1.37, blk);                                 // thin black chine trim
+  }
+  // panoramic stern window frame + yellow transom skirt + tiny Dannebrog flag at stern
+  B(-11.48, -11.24, -2.85, 2.85, 1.36, 1.62, yel);
+  B(-11.48, -11.24, -2.85, 2.85, 2.94, 3.06, mul);
+  for (const zs of [-2.70, -1.35, 1.35, 2.70]) B(-11.46, -11.30, zs-0.06, zs+0.06, 1.60, 3.02, mul);
+  B(-11.65, -11.55, -0.02, 0.02, 1.40, 2.85, [186,188,190]);                                    // stern flagstaff
+  B(-12.35, -11.62, -0.03, 0.03, 2.15, 2.72, [202,24,38]);                                      // Dannebrog red cloth
+  B(-12.35, -11.62, -0.035, 0.035, 2.40, 2.49, wht);                                            // Dannebrog white horizontal cross
+  B(-11.96, -11.86, -0.035, 0.035, 2.15, 2.72, wht);                                            // Dannebrog white vertical cross
+  // 4. Movia yellow flat cabin roof (y = 3.04..3.20) with twin dark-grey solar/non-slip edge strips & dark rim
+  B(-11.52, 6.28, -2.88, 2.88, 3.04, 3.16, yel);
+  B(-11.56, 6.32, -2.92, 2.92, 3.02, 3.08, blk);
+  for (const s of [-1,1]) B(-11.20, 4.10, s*2.22-0.46, s*2.22+0.46, 3.15, 3.21, rfG);           // twin grey roof strips
+  // 5. Stepped-up forward wheelhouse (x = +2.3..+6.8, y = 3.14..4.20): dark glossy bridge glass (kind 12, dark at night)
+  B(3.25, 6.42, -1.94, 1.94, 3.14, 4.06, brg, 12);
+  // forward-raked windscreen glass sheet matching the raked mullions
+  quad(T, [[6.42,3.16,-1.94],[6.42,3.16,1.94],[6.78,4.04,1.94],[6.78,4.04,-1.94]], [0.93,0.36,0], brg, 12, 0);
+  B(3.15, 6.84, -2.08, 2.08, 4.04, 4.20, yel);                                                  // overhanging wheelhouse roof
+  B(3.15, 6.86, -2.10, 2.10, 4.02, 4.07, blk);                                                  // roof brow trim
+  B(6.64, 6.84, -0.52, 0.52, 3.92, 4.03, [255,196,64], 18);                                     // amber LED route sign (991/992)
+  // forward-raked windscreen corner & centre mullions (leaning forward from x=6.35 to x=6.76)
+  for (const zc of [-1.96, -0.68, 0.68, 1.96]){
+    for (const sd of [-1,1]) quad(T, [[6.32,3.16,zc+sd*0.05],[6.46,3.16,zc+sd*0.05],[6.82,4.06,zc+sd*0.05],[6.68,4.06,zc+sd*0.05]], [0,0,sd], mul, 19, 0);
+    quad(T, [[6.46,3.16,zc-0.05],[6.46,3.16,zc+0.05],[6.82,4.06,zc+0.05],[6.82,4.06,zc-0.05]], [1,0,0], mul, 19, 0);
+  }
+  // sloped yellow rear wheelhouse fairing sweeping cleanly down onto main cabin roof
+  for (const s of [-1,1]){
+    const zf=s*2.04;
+    quad(T, [[2.15,3.14,zf],[3.60,3.14,zf],[3.60,4.18,zf],[3.15,4.18,zf]], [0,0,s], yel, 19, 0);
+    B(3.55, 6.45, s*1.98-0.07, s*1.98+0.07, 3.14, 3.32, yel);                                   // bridge side sill
+    B(4.85, 5.05, s*1.98-0.07, s*1.98+0.07, 3.30, 4.06, mul);                                   // bridge side mullion
+  }
+  quad(T, [[2.15,3.14,-2.04],[2.15,3.14,2.04],[3.15,4.18,2.04],[3.15,4.18,-2.04]], [-1,0.8,0], yel, 19, 0);
+  // 6. Roof radar dome, stub mast & navigation lights (port red -z, starboard green +z, masthead & stern white)
+  lathe(T, 3.85, 0, [[0.14,4.20],[0.36,4.26],[0.36,4.52],[0.20,4.62],[0.02,4.64]], 8, wht, 19); // radar dome
+  B(4.65, 4.77, -0.06, 0.06, 4.20, 4.95, blk);                                                  // short masthead post
+  B(4.64, 4.78, -0.07, 0.07, 4.92, 5.04, [255,244,210], 18);                                    // masthead white light
+  B(-11.42, -11.30, -0.06, 0.06, 3.20, 3.30, [255,244,210], 18);                                // stern light
+  B(5.20, 5.42, -2.14, -2.02, 3.92, 4.06, [226,36,36], 13);                                     // port red nav light (-z)
+  B(5.20, 5.42,  2.02,  2.14, 3.92, 4.06, [34,206,76], 13);                                     // starboard green nav light (+z)
+}
 function buildMovers(){
   movers = { ferries:[], riders:[], gulls:null, gullData:[] };
   // harbour buses
   if (city.ferry){
     const pts=[]; for (let i=0;i<city.ferry.length;i+=2) pts.push([city.ferry[i]/10, city.ferry[i+1]/10]);
     const path=catmull(pts, 3);
-    const g=localMesh(T=>{
-      const hull=[232,182,44], white=[236,234,228], glass=[34,42,52];
-      box(T, 0, 0, 0, 10.5, 2.9, -0.5, GROUND+1.0-GROUND, hull, 19);
-      box(T, 10.5, 0, 0, 1.2, 2.0, -0.5, 1.0, hull, 19);
-      box(T, -0.8, 0, 0, 8.4, 2.6, 1.0, 2.75, glass, 19);
-      box(T, -0.8, 0, 0, 8.6, 2.75, 2.75, 3.05, white, 19);
-      box(T, 6.6, 0, 0, 1.3, 1.5, 3.05, 3.9, glass, 19);
-      box(T, 6.6, 0, 0, 1.4, 1.6, 3.9, 4.05, white, 19);
-    });
+    const g=localMesh(harbourBusMesh);
     for (let k=0;k<3;k++){
       const m=new THREE.Mesh(g, moverMat(false)); m.frustumCulled=false; scene.add(m);
       movers.ferries.push({ m, path, s0:k/3, speed:5.5 });
@@ -5165,40 +5260,203 @@ function buildLamps(){
   }
 }
 
-// Nyhavn's old wooden ships, moored along both quays. Not in any dataset; placed along the canal measured from the water outline.
+// Closed 4-sided 3D spar/rigging prism between 3D points A and B (radius r0->r1); always solid from every angle,
+// uses matte kind 19 so thin stays and shrouds neither flicker with specular glare nor bloom at night.
+function shipRod(T, A, B, r0, r1, col, kind=19){
+  const dx=B[0]-A[0], dy=B[1]-A[1], dz=B[2]-A[2], L=Math.hypot(dx,dy,dz); if (L<0.02) return;
+  const fx=dx/L, fy=dy/L, fz=dz/L;
+  let ux=-fz, uy=0, uz=fx, ul=Math.hypot(ux,uz);
+  if (ul<0.05){ ux=1; uy=0; uz=0; } else { ux/=ul; uz/=ul; }
+  const vx=fy*uz-fz*uy, vy=fz*ux-fx*uz, vz=fx*uy-fy*ux;
+  const ring=(P,r)=>[[1,0],[0,1],[-1,0],[0,-1]].map(([a,b])=>[P[0]+(ux*a+vx*b)*r, P[1]+(uy*a+vy*b)*r, P[2]+(uz*a+vz*b)*r]);
+  const p0=ring(A,r0), p1=ring(B,r1);
+  for (let i=0;i<4;i++){
+    const j=(i+1)%4, mx=(p0[i][0]+p0[j][0]+p1[i][0]+p1[j][0])/4-(A[0]+B[0])/2;
+    const my=(p0[i][1]+p0[j][1]+p1[i][1]+p1[j][1])/4-(A[1]+B[1])/2;
+    const mz=(p0[i][2]+p0[j][2]+p1[i][2]+p1[j][2])/4-(A[2]+B[2])/2;
+    quad(T, [p0[i],p0[j],p1[j],p1[i]], [mx,my,mz], col, kind, 0);
+  }
+}
+// Build one historic wooden Nyhavn sailing vessel (or low open canal tour boat when s.tour=true) into its Tile & H2.
+function buildNyhavnShip(T, s, A, ux, uz, nx, nz){
+  const cx=A[0]+ux*s.t+nx*s.o, cz=A[1]+uz*s.t+nz*s.o, ang=Math.atan2(uz, ux)+(s.dir<0 ? Math.PI : 0);
+  const ca=Math.cos(ang), sa=Math.sin(ang), hl=s.len/2, hb=s.beam/2;
+  const pt=(a,b)=>[cx+a*ca-b*sa, cz+a*sa+b*ca];
+  const P3=(a,b,y)=>[cx+a*ca-b*sa, y, cz+a*sa+b*ca];
+  const setM=(x,z,y)=>{ const ix=Math.floor((x-bounds[0])/HCELL), iz=Math.floor((z-bounds[1])/HCELL);
+    if (ix>=0&&iz>=0&&ix<HW&&iz<HH) H2[iz*HW+ix]=Math.max(H2[iz*HW+ix], Math.round(y*10)); };
+  const makeRing=pts=>{ const r=new Float32Array(pts.flat()); if (ringArea(r)<0){ const q=pts.slice().reverse(); r.set(q.flat()); } return r; };
+  // Shaped wooden hull outline (blunt counter stern -> full midships -> curved bow)
+  const hullPts=[pt(-hl,-hb*0.68),pt(-hl*0.72,-hb*0.96),pt(0,-hb),pt(hl*0.52,-hb*0.92),pt(hl*0.84,-hb*0.50),pt(hl,0),
+                 pt(hl*0.84,hb*0.50),pt(hl*0.52,hb*0.92),pt(0,hb),pt(-hl*0.72,hb*0.96),pt(-hl,hb*0.68)];
+  const rH=makeRing(hullPts);
+  const dkH=s.tour ? 0.85 : (s.len>22 ? 1.55 : 1.28);
+  const hc=hex3(s.hull), stripe=hex3(s.stripe||0xe6ddc8), dkCol=hex3(s.deck||0x9c7c54), wood=[126,90,52], railW=[228,224,214];
+  // Low open sightseeing canal tour boat (south quay west end, matching 2025 ortho & photos)
+  if (s.tour){
+    walls(T, rH, -0.2, 0.35, [34,36,40], 19, 0, 3, 0);
+    walls(T, rH, 0.35, 0.94, [232,230,224], 19, 0, 3, 0);
+    walls(T, rH, 0.72, 0.90, stripe, 19, 0, 3, 0);
+    cap(T, [rH], 0.78, [164,136,96], 19, 0);
+    // rows of passenger benches with blue cushions + low helm console & angled windscreen
+    for (let a=-hl*0.58; a<=hl*0.64; a+=1.45){
+      box(T, ...pt(a,0), ang, 0.24, hb*0.76, 0.78, 1.04, [138,104,68], 19);
+      box(T, ...pt(a,0), ang, 0.22, hb*0.72, 1.04, 1.12, [42,68,106], 19);
+    }
+    box(T, ...pt(-hl*0.76,0), ang, 0.82, hb*0.56, 0.78, 1.48, [232,230,224], 19);
+    box(T, ...pt(-hl*0.66,0), ang, 0.08, hb*0.52, 1.48, 1.88, [42,54,68], 12);                  // helm windscreen
+    box(T, ...pt(hl*0.76,0), ang, 0.08, hb*0.48, 0.92, 1.24, [42,54,68], 12);                   // low bow spray screen
+    rasterFill([rH], j=>{ H2[j]=Math.max(H2[j], 15); });
+    return;
+  }
+  // 1. Hull: dark antifouling waterline, painted topsides, sheer stripe, hull fenders & planked timber deck
+  walls(T, rH, -0.25, 0.30, [58,28,24], 19, 0, 3, 0);
+  walls(T, rH, 0.30, dkH, hc, 19, 0, 3, 0);
+  cap(T, [rH], dkH, dkCol, 19, 0);
+  // contrasting painted sheer stripe + wooden bulwarks around deck edge
+  const bulH=s.len>22 ? 0.65 : 0.48, nP=hullPts.length;
+  for (let i=0;i<nP;i++){
+    const a=hullPts[i], b=hullPts[(i+1)%nP], dx=b[0]-a[0], dz=b[1]-a[1], l=Math.hypot(dx,dz)||1;
+    // outward normal pointing away from centre (cx,cz)
+    let onx=-dz/l, onz=dx/l; if (((a[0]+b[0])/2-cx)*onx+((a[1]+b[1])/2-cz)*onz < 0){ onx=-onx; onz=-onz; }
+    const out=[onx,0,onz], off=0.03;
+    // sheer pin-stripe just below deck edge
+    quad(T, [[a[0]+onx*off,dkH-0.18,a[1]+onz*off],[b[0]+onx*off,dkH-0.18,b[1]+onz*off],[b[0]+onx*off,dkH-0.06,b[1]+onz*off],[a[0]+onx*off,dkH-0.06,a[1]+onz*off]], out, stripe, 19, 0);
+    // bulwark wall (both outer painted face and inner cream/varnished face + white/teak cap rail)
+    const bi=0.12, ai=[a[0]-onx*bi, a[1]-onz*bi], bi2=[b[0]-onx*bi, b[1]-onz*bi];
+    quad(T, [[a[0],dkH,a[1]],[b[0],dkH,b[1]],[b[0],dkH+bulH,b[1]],[a[0],dkH+bulH,a[1]]], out, hc, 19, 0);
+    quad(T, [[ai[0],dkH,ai[1]],[bi2[0],dkH,bi2[1]],[bi2[0],dkH+bulH,bi2[1]],[ai[0],dkH+bulH,ai[1]]], [-onx,0,-onz], [198,190,174], 19, 0);
+    quad(T, [[a[0],dkH+bulH,a[1]],[b[0],dkH+bulH,b[1]],[bi2[0],dkH+bulH,bi2[1]],[ai[0],dkH+bulH,ai[1]]], [0,1,0], railW, 19, 0);
+  }
+  // black rubber mooring fenders hung along the midships topsides
+  for (const sd of [-1,1]) for (const fa of [-hl*0.48, 0, hl*0.38]){
+    box(T, ...pt(fa, sd*(hb+0.07)), ang, 0.08, 0.07, dkH-0.68, dkH-0.16, [28,30,34], 19);
+  }
+  // 2. Aft wooden deckhouse / wheelhouse placed cleanly aft of the aftmost mast, with framed windows & roof grab-rails
+  const mPos=s.masts, aftM=mPos[mPos.length-1][0];
+  const cBack=-hl*0.86, cFront=Math.min(aftM-0.95, -hl*0.14);
+  const cL=clamp(cFront-cBack, 1.8, s.len>22 ? 4.8 : 3.2), cX=(cBack+cFront)/2, cW=hb*0.54, cH=s.len>22 ? 1.52 : 1.15;
+  const cabWall=s.cabCol ? hex3(s.cabCol) : [218,210,194], cabRoof=[82,66,52], winG=[70,62,48];
+  box(T, ...pt(cX,0), ang, cL/2, cW, dkH, dkH+cH, cabWall, 19);
+  box(T, ...pt(cX,0), ang, cL/2+0.08, cW+0.08, dkH+cH, dkH+cH+0.12, cabRoof, 19);
+  // side + fore/aft framed cabin windows (kind 14: glassy dark in dusk, warm cozy glow at night)
+  const nw=Math.max(2, Math.round(cL/1.15));
+  for (const sd of [-1,1]){
+    for (let i=0;i<nw;i++){
+      const wx=cX-cL/2+(i+0.5)*cL/nw;
+      box(T, ...pt(wx, sd*(cW+0.02)), ang, 0.23, 0.03, dkH+cH*0.38, dkH+cH*0.80, winG, 14);
+      box(T, ...pt(wx, sd*(cW+0.01)), ang, 0.27, 0.02, dkH+cH*0.34, dkH+cH*0.84, [48,40,34], 19);
+    }
+    // teak hand-rail along deckhouse roof edge
+    shipRod(T, P3(cX-cL*0.42, sd*(cW-0.06), dkH+cH+0.24), P3(cX+cL*0.42, sd*(cW-0.06), dkH+cH+0.24), 0.024, 0.024, wood);
+    for (const rx of [-0.38, 0, 0.38]) shipRod(T, P3(cX+cL*rx, sd*(cW-0.06), dkH+cH+0.10), P3(cX+cL*rx, sd*(cW-0.06), dkH+cH+0.25), 0.02, 0.02, wood);
+  }
+  for (const ef of [-1,1]) for (const wz of [-cW*0.42, cW*0.42]){
+    box(T, ...pt(cX+ef*(cL/2+0.02), wz), ang, 0.03, 0.18, dkH+cH*0.42, dkH+cH*0.80, winG, 14);
+    box(T, ...pt(cX+ef*(cL/2+0.01), wz), ang, 0.02, 0.22, dkH+cH*0.38, dkH+cH*0.84, [48,40,34], 19);
+  }
+  // stern safety rail & stanchions on the larger vessels (len >= 15 m)
+  if (s.len>=15){
+    const yR0=dkH+bulH, yR1=yR0+0.42;
+    for (const sd of [-1,1]){
+      shipRod(T, P3(-hl*0.96, sd*hb*0.66, yR1), P3(-hl*0.72, sd*hb*0.90, yR1), 0.022, 0.022, railW);
+      shipRod(T, P3(-hl*0.96, sd*hb*0.66, yR0), P3(-hl*0.96, sd*hb*0.66, yR1), 0.022, 0.022, railW);
+      shipRod(T, P3(-hl*0.72, sd*hb*0.90, yR0), P3(-hl*0.72, sd*hb*0.90, yR1), 0.022, 0.022, railW);
+    }
+    shipRod(T, P3(-hl*0.96, -hb*0.66, yR1), P3(-hl*0.96, hb*0.66, yR1), 0.022, 0.022, railW);
+  }
+  // forward companionway hatch / skylight (placed midway between masts, or ahead of deckhouse on 1-mast boats)
+  const hX=mPos.length>1 ? (mPos[0][0]+mPos[1][0])*0.45 : hl*0.02;
+  box(T, ...pt(hX,0), ang, Math.min(1.10, hl*0.14), hb*0.28, dkH, dkH+0.44, wood, 19);
+  box(T, ...pt(hX,0), ang, Math.min(1.16, hl*0.15), hb*0.30, dkH+0.44, dkH+0.52, [196,192,184], 19);
+  // 3. Raked bowsprit projecting forward + bobstay to bow waterline
+  const bsL=s.len>17 ? 4.4 : 2.8, bsBase=P3(hl*0.82, 0, dkH+bulH+0.05), bsTip=P3(hl+bsL, 0, dkH+bulH+0.78);
+  shipRod(T, bsBase, bsTip, 0.11, 0.06, wood);
+  const rig=[50,46,42];
+  shipRod(T, bsTip, P3(hl*0.96, 0, 0.55), 0.028, 0.028, rig);                                  // bobstay
+  // 4. Tapered round wooden masts (lathe), crosstrees, booms, furled canvas sails, gaffs, yards & standing rigging
+  const sailCol=[218,208,188], sparCol=[146,104,60];
+  for (let mi=0; mi<mPos.length; mi++){
+    const [ma, mh]=mPos[mi], [mx,mz]=pt(ma, 0), y0=dkH, y1=dkH+mh, yC=dkH+mh*0.66;
+    const r0=s.len>22 ? 0.16 : 0.125, rTop=0.055;
+    // tapered lower wooden mast + white topmast cap + horizontal crosstrees (spreaders)
+    lathe(T, mx, mz, [[r0,y0],[r0*0.82,yC],[rTop*1.2,y1-0.9],[rTop,y1]], 6, sparCol, 19);
+    lathe(T, mx, mz, [[rTop*1.25,y1-0.85],[rTop*0.95,y1+0.12]], 6, railW, 19);
+    const spW=Math.min(1.65, hb*0.68);
+    shipRod(T, P3(ma, -spW, yC), P3(ma, spW, yC), 0.05, 0.05, railW);                           // crosstrees
+    // main boom extending aft (aftmost boom raised clear above deckhouse roof) + furled canvas sail + gaff + topping lift
+    const isAft=mi===mPos.length-1;
+    const bmL=!isAft ? Math.min(hl*0.58, (ma-mPos[mi+1][0])*0.78) : Math.min(hl*0.64, hl+ma-0.5);
+    if (bmL>2.2){
+      const yB=isAft ? Math.max(dkH+bulH+0.88, dkH+cH+0.36) : dkH+bulH+0.88, bmEnd=ma-bmL;
+      shipRod(T, P3(ma-0.10, 0, yB), P3(bmEnd, 0, yB+0.22), 0.08, 0.06, sparCol);               // boom
+      shipRod(T, P3(ma-0.22, 0, yB+0.16), P3(bmEnd+0.35, 0, yB+0.34), 0.16, 0.11, sailCol);     // furled canvas sail
+      shipRod(T, P3(ma-0.10, 0, yB+0.55), P3(ma-bmL*0.68, 0, yB+1.80), 0.06, 0.045, sparCol);   // lowered gaff spar
+      shipRod(T, P3(ma, 0, y1-0.55), P3(bmEnd+0.12, 0, yB+0.24), 0.024, 0.024, rig);            // topping lift
+    }
+    // horizontal square foreyard on the grand 2-masted schooners (len >= 19 m)
+    if (mi===0 && s.len>=19){
+      const yY=dkH+mh*0.58, yW=hb*1.05;
+      shipRod(T, P3(ma+0.12, -yW, yY), P3(ma+0.12, yW, yY), 0.07, 0.05, sparCol);
+    }
+    // masthead pennant / Danish split-flag on selected masts
+    if (mi===0 && s.flag){
+      const fc=s.flag==='yel' ? [230,186,44] : [196,26,38];
+      quad(T, [P3(ma,0,y1-0.05), P3(ma-1.15,0,y1-0.22), P3(ma-1.15,0,y1-0.46), P3(ma,0,y1-0.38)], [0,0,1], fc, 19, 0);
+      quad(T, [P3(ma,0,y1-0.05), P3(ma,0,y1-0.38), P3(ma-1.15,0,y1-0.46), P3(ma-1.15,0,y1-0.22)], [0,0,-1], fc, 19, 0);
+    }
+    // standing rigging: 2 pairs of shrouds per mast (bulwark -> crosstrees -> masthead)
+    for (const sd of [-1,1]){
+      const ySh=dkH+bulH, by=sd*(hb*0.92);
+      shipRod(T, P3(ma-0.25, by, ySh), P3(ma, sd*spW*0.92, yC), 0.028, 0.026, rig);
+      shipRod(T, P3(ma+0.35, by, ySh), P3(ma, sd*0.08, yC+0.15), 0.028, 0.026, rig);
+      shipRod(T, P3(ma, sd*spW*0.92, yC), P3(ma, sd*0.04, y1-0.35), 0.025, 0.024, rig);
+    }
+    // write solid mast into H2 collision grid
+    setM(mx, mz, y1);
+  }
+  // Forestay(s), triatic stay (between 2 masts) & backstay
+  const [fMa, fMh]=mPos[0], [aMa, aMh]=mPos[mPos.length-1];
+  shipRod(T, P3(fMa, 0, dkH+fMh-0.35), bsTip, 0.028, 0.026, rig);                               // jibstay to bowsprit tip
+  shipRod(T, P3(fMa, 0, dkH+fMh*0.72), P3(hl*0.96, 0, dkH+bulH), 0.028, 0.026, rig);            // forestay to stemhead
+  if (mPos.length>1) shipRod(T, P3(fMa, 0, dkH+fMh-0.45), P3(aMa, 0, dkH+aMh-0.35), 0.026, 0.026, rig); // triatic stay
+  shipRod(T, P3(aMa, 0, dkH+aMh-0.40), P3(-hl*0.94, 0, dkH+bulH), 0.028, 0.026, rig);           // backstay to stern
+  rasterFill([rH], j=>{ H2[j]=Math.max(H2[j], Math.round((dkH+bulH+0.4)*10)); });
+}
+// Nyhavn's moored wooden sailing ships & canal tour boats, placed from the 10 cm 2025 aerial photo and 0.4 m laser scan
+// (leaving the 4 BBR-mapped floating houseboats at t=215, 246 south & t=322, 359 north, plus Nyhavnsbroen, clear).
 function buildBoats(){
   const A=[226,-87], ux=0.9117, uz=0.411, nx=-uz, nz=ux;
-  const hulls=[0x2b2420,0x1f2a33,0x6b2a22,0x24302a,0x3a2a1e,0xe0d8c8], decks=[0x9a7a55,0x8a6d4c];
-  let k=0;
-  for (const side of [-1,1]){
-    for (let t=72; t<400; t+=15+hash(t*0.7+side)*6){
-      k++; if (hash(k*3.7)<0.18) continue;
-      const lo=-3-(t-60)*0.0347, hi=24.5-(t-60)*0.0361;
-      const len=11+hash(k*1.9)*9, beam=3.6+hash(k*2.3)*1.4;
-      const o = side<0 ? lo+beam*0.5+0.6 : hi-beam*0.5-0.6;
-      const cx=A[0]+ux*t+nx*o, cz=A[1]+uz*t+nz*o, T=tileFor(cx,cz), seed=hash(k*5.1);
-      const pt=(a,b)=>[cx+ux*a+nx*b, cz+uz*a+nz*b];
-      const hl=len/2, hb=beam/2;
-      if ([-hl-3, 0, hl+3].some(a=>deckIdx(...pt(a,0))>=0)) continue; // keep the water under Nyhavnsbroen clear
-      const ring=[pt(-hl,-hb*0.85),pt(hl*0.62,-hb),pt(hl,0),pt(hl*0.62,hb),pt(-hl,hb*0.85)];
-      const r=new Float32Array(ring.flat()); if (ringArea(r)<0){ const q=ring.slice().reverse(); r.set(q.flat()); }
-      const hc=hex3(pick(hulls, hash(k*7.3)));
-      walls(T, r, -0.2, 1.3, hc, 16, seed, 3, 0);
-      cap(T, [r], 1.3, hex3(pick(decks, seed)), 11, seed);
-      const cab=[pt(-hl*0.7,-hb*0.5),pt(-hl*0.25,-hb*0.5),pt(-hl*0.25,hb*0.5),pt(-hl*0.7,hb*0.5)];
-      const rc=new Float32Array(cab.flat()); if (ringArea(rc)<0){ rc.set(cab.slice().reverse().flat()); }
-      walls(T, rc, 1.3, 2.5, hex3(0xd9d0bd), 4, seed, 1.2, 1); cap(T, [rc], 2.5, hex3(0x6b5a46), 11, seed);
-      const masts = len>15 ? [hl*0.35, -hl*0.15] : [hl*0.25];
-      for (const m of masts){
-        const mh=9+hash(k*9.1+m)*6, w=0.14;
-        const mr=[pt(m-w,-w),pt(m+w,-w),pt(m+w,w),pt(m-w,w)], mf=new Float32Array(mr.flat());
-        if (ringArea(mf)<0) mf.set(mr.slice().reverse().flat());
-        walls(T, mf, 1.3, 1.3+mh, hex3(0x5a4634), 16, seed, 3, 0);
-        const [mx,mz]=pt(m,0); const ix=Math.floor((mx-bounds[0])/HCELL), iz=Math.floor((mz-bounds[1])/HCELL);
-        if (ix>=0&&iz>=0&&ix<HW&&iz<HH) H2[iz*HW+ix]=Math.max(H2[iz*HW+ix], Math.round((1.3+mh)*10));
-      }
-      rasterFill([r], j=>{ H2[j]=Math.max(H2[j], 15); });
-    }
+  const ships=[
+    // North quay (Veteran-skibshavnen), west of Nyhavnsbroen (t=76..256), including double-moored outer berths
+    { t:82,  o:-1.0, len:13.5, beam:4.0, dir:1,  hull:0xe4ded0, stripe:0x2b4a66, cabCol:0x8c5a36, masts:[[1.4,10.5]] },
+    { t:116, o:-2.0, len:17.5, beam:4.8, dir:1,  hull:0x202226, stripe:0xc8a44e, masts:[[3.0,12.8],[-2.2,10.4]], flag:'red' },
+    { t:142, o:-2.6, len:20.0, beam:5.2, dir:-1, hull:0x1c1e22, stripe:0xe0d6c0, masts:[[3.6,15.2],[-2.6,12.8]], flag:'yel' },
+    { t:143, o: 2.8, len:14.5, beam:4.1, dir:1,  hull:0xe2dcd0, stripe:0x782822, masts:[[1.8,11.2]] },
+    { t:162, o:-3.4, len:12.5, beam:3.9, dir:1,  hull:0x6e2820, stripe:0xe4dcc8, masts:[[1.3,10.4]] },
+    { t:180, o:-3.8, len:18.0, beam:4.8, dir:-1, hull:0x22262b, stripe:0xd4b25c, masts:[[3.1,13.8],[-2.3,11.4]] },
+    { t:180, o: 1.6, len:15.0, beam:4.2, dir:1,  hull:0x26342c, stripe:0xe0d8c4, masts:[[2.0,11.8]], flag:'red' },
+    { t:202, o:-4.6, len:18.5, beam:5.0, dir:1,  hull:0x2a211b, stripe:0xe0d4bc, masts:[[3.2,14.2],[-2.4,11.6]] },
+    { t:203, o: 0.6, len:12.0, beam:3.6, dir:-1, hull:0xdcd6c8, stripe:0x2a4052, masts:[[1.2,9.8]] },
+    { t:222, o:-5.4, len:14.0, beam:4.1, dir:1,  hull:0xe2dcd2, stripe:0x243b2c, masts:[[1.6,11.6]] },
+    { t:222, o:-0.8, len:10.5, beam:3.4, dir:1,  hull:0x4a2c1e, stripe:0xdccfa8, masts:[[1.0,9.2]] },
+    { t:247, o:-6.2, len:19.0, beam:5.2, dir:-1, hull:0x1e242c, stripe:0xd6b45a, masts:[[3.5,15.0],[-2.5,12.4]], flag:'red' },
+    // North quay, east of Nyhavnsbroen (between & east of the BBR houseboats at t=322 and t=359)
+    { t:300, o:-7.6, len:14.5, beam:4.3, dir:1,  hull:0x9e2220, stripe:0xe8e4dc, cabCol:0xe4e0d8, masts:[[1.5,10.8]] },
+    { t:340, o:-8.8, len:14.5, beam:4.2, dir:-1, hull:0x24282e, stripe:0xe0d8c6, masts:[[1.6,11.4]] },
+    { t:393, o:-10.2,len:30.0, beam:6.4, dir:1,  hull:0x22262c, stripe:0xe2d8c2, masts:[[5.6,17.2],[-3.4,14.8]], flag:'red' },
+    // South quay (Charlottenborg side): 2 open sightseeing canal boats west, open fairway t=110..200, 3 sailboats east of bridge
+    { t:52,  o:20.4, len:18.5, beam:4.6, dir:1,  tour:true, hull:0xe8e6e0, stripe:0xd8b22c },
+    { t:98,  o:18.8, len:18.5, beam:4.6, dir:-1, tour:true, hull:0xe8e6e0, stripe:0x2c5c94 },
+    { t:322, o:14.8, len:11.0, beam:3.6, dir:1,  hull:0xe4e0d6, stripe:0x284468, masts:[[1.1,10.0]] },
+    { t:338, o:14.2, len:13.5, beam:4.0, dir:-1, hull:0x262c34, stripe:0xd8cebc, masts:[[1.6,11.5]] },
+    { t:364, o:13.2, len:17.0, beam:4.8, dir:1,  hull:0xe6e4de, stripe:0x223850, masts:[[2.0,9.5]] },
+  ];
+  for (const s of ships){
+    const cx=A[0]+ux*s.t+nx*s.o, cz=A[1]+uz*s.t+nz*s.o;
+    const hl=s.len/2;
+    if ([-hl-2, 0, hl+2].some(a=>deckIdx(cx+ux*a, cz+uz*a)>=0)) continue;
+    buildNyhavnShip(tileFor(cx, cz), s, A, ux, uz, nx, nz);
   }
 }
 
