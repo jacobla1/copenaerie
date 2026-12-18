@@ -7,6 +7,7 @@
 #                      material, year) and an estimated gutter height per building
 #     vand_oversigtskort  harbour, canals and lakes
 #     automatisk_detekterede_traeer_kk_beta  detected trees with height and crown area
+#     trae_basis       the municipality's tree register: species, category (street, park, ...) and crown size
 #   OpenStreetMap via the Overpass API (© OpenStreetMap contributors, ODbL)
 #     tall building:parts, spires and domes, plus building/roof colour tags; bridge outlines and the roads across them
 set -e
@@ -20,6 +21,8 @@ for L in vand_oversigtskort automatisk_detekterede_traeer_kk_beta; do
   curl -sS -m 300 "$WFS&typeName=k101:$L" -o "$L.json"
 done
 echo "kbhkort: bygning"
+echo "kbhkort: trae_basis"
+curl -sS -m 300 "$WFS&typeName=k101:trae_basis&propertyName=wkb_geometry,kategori,traeart,slaegt,dansk_navn,slaegtsnavn,planteaar,kronediameter,stammeomfang,busk_trae,byrumstype" -o trae_basis.json
 curl -sS -m 600 "$WFS&typeName=k101:bygning&propertyName=wkb_geometry,tagrendehoejde_estimat,antaletager,tagdaekningsmateriale,ydervaeggensmateriale,bygningensanvendelse,opfoerelselsaar,byg_kort_areal,bygningstype" -o bygning.json
 
 UA="copenaerie/1.0 (https://github.com/jacobla1/copenaerie)"

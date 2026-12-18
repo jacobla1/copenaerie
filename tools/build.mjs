@@ -716,14 +716,41 @@ const ferry=[];
 }
 console.log('cafes', cafes.length, 'kerb lines', kerbs.length, 'masts', masts.length, 'parked cars', cars.length, 'bikes', bikes.length, 'paved areas', paved.length);
 
-const trees=[];
+// Tree shapes, from the genus in the municipality's tree register (trae_basis): 0 ovoid (lime, maple, elm, ash, oak,
+// beech, hornbeam), 1 broad dome (horse chestnut, plane), 2 small and spreading (cherry, apple, pear, rowan, hawthorn),
+// 3 slender (birch, poplar and the columnar cultivars), 4 open and irregular (robinia, willow, alder, honey locust).
+const SHAPE={ 'Lind':0,'Løn':0,'Elm':0,'Ask':0,'Eg':0,'Bøg':0,'Avnbøg':0,'Ambratræ':0,'Tulipantræ':0,'Sydbøg':0,'Valnød':0,'Vingevalnød':0,'Kastanie':1,
+  'Hestekastanie':1,'Platan':1,'Paulównia':1,'Trompetkrone':1,'Hjertetræ':1,
+  'Kirsebær/Blomme':2,'Æble':2,'Pære':2,'Røn':2,'Tjørn':2,'Bærmispel':2,'Hassel':2,'Kornel':2,'Magnolia':2,'Kvæde':2,'Morbær':2,'Snebolle':2,'Guldregn':2,'Benved':2,'Syren-slægten':2,
+  'Birk':3,'Poppel':3,'Gingko':3,
+  'Robinie':4,'Pil':4,'El':4,'Tretorn':4,'Skyrækker':4,'Sophora':4 };
+const REG=[]; const RG=new Map(), rgKey=(x,z)=>Math.floor(x/10)+','+Math.floor(z/10);
+if (fs.existsSync(path.join(RAW, 'trae_basis.json'))) for (const f of load('trae_basis').features){
+  const P=f.properties; if (!f.geometry) continue;
+  let k=SHAPE[P.slaegtsnavn]; if (/^(Søjle|Pyramide)/i.test(P.dansk_navn||'')) k=3;
+  if (k===undefined) continue;
+  const [x,z]=toW(f.geometry.coordinates[0], f.geometry.coordinates[1]); const t={x,z,k}; REG.push(t);
+  const key=rgKey(x,z); if (!RG.has(key)) RG.set(key,[]); RG.get(key).push(t);
+}
+const regNear=(x,z,R)=>{ const out=[]; const n=Math.ceil(R/10);
+  for (let i=-n;i<=n;i++) for (let j=-n;j<=n;j++) for (const t of RG.get(rgKey(x+i*10,z+j*10))||[]){ const d=Math.hypot(t.x-x,t.z-z); if (d<R) out.push([d,t]); }
+  return out; };
+const trees=[], how=[0,0,0], kinds=[0,0,0,0,0];
 for (const f of load('automatisk_detekterede_traeer_kk_beta').features){
   const [x,z]=toW(f.geometry.coordinates[0], f.geometry.coordinates[1]); const P=f.properties;
   if (!inB(x,z) || !(P.traehoejde>=3.5)) continue;
   const r=Math.sqrt(Math.max(P.kroneareal||8, 4)/Math.PI);
-  trees.push([x,z,Math.min(P.traehoejde,32),Math.min(r,11)]);
+  // the register tree under this crown; else the commonest shape among register trees within 40 m (rows and groves are
+  // mostly planted as one); else a guess weighted like the register's own mix
+  const near=regNear(x,z,40); let k=-1;
+  const own=near.filter(([d])=>d<Math.max(2.5, r*0.6)).sort((a,b)=>a[0]-b[0])[0];
+  if (own){ k=own[1].k; how[0]++; }
+  else if (near.length){ const w=[0,0,0,0,0]; for (const [d,t] of near) w[t.k]+=1/(4+d); k=w.indexOf(Math.max(...w)); how[1]++; }
+  else { const u=hash(x*0.37+z*1.91); k=u<0.42?0:u<0.52?1:u<0.74?2:u<0.9?3:4; how[2]++; }
+  kinds[k]++;
+  trees.push([x,z,Math.min(P.traehoejde,32),Math.min(r,11),k]);
 }
-console.log('trees', trees.length);
+console.log('trees', trees.length, 'shape from the register tree under it', how[0], 'from register trees within 40 m', how[1], 'guessed', how[2], 'by shape', kinds.join(' '));
 
 /* ------------------------------------------------------------ encode */
 const dm = v => Math.round(v*10);
@@ -733,7 +760,7 @@ const L=[]; for (const l of lms){ L.push(dm(l.base), dm(l.eave), dm(l.top), l.sh
 const encList = list => { const o=[list.length]; for (const rings of list) encRings(o, rings); return o; };
 const SP=[spans.length]; for (const b of spans){ SP.push(dm(b.c[0]), dm(b.c[1]), Math.round(b.u[0]*1e4), Math.round(b.u[1]*1e4), dm(b.pa), dm(b.pb), dm(b.wa), dm(b.wb), dm(b.clear), dm(b.thick), b.piers.length, ...b.piers.map(dm)); encRings(SP, [b.r]); }
 const LP=[lamps.length]; for (const l of lamps) LP.push(...l.map(dm));
-const TR=[]; for (const t of trees) TR.push(dm(t[0]), dm(t[1]), dm(t[2]), dm(t[3]));
+const TR=[]; for (const t of trees) TR.push(dm(t[0]), dm(t[1]), dm(t[2]), dm(t[3]), t[4]);   // x, z, height, crown radius, shape
 // chimneys found in the laser scan (tools/roofs.mjs): x, z, base, top, width, depth in decimetres, angle in milliradians
 const CH=[]; if (roofs) roofs.forEach((r,i) => { if (r && blds[i].wall!==96 && !blds[i].noChim) for (const c of r.chims) if (!HAND.some(h=>Math.hypot(c[0]-h.x, c[1]-h.z)<h.skip)) CH.push(dm(c[0]), dm(c[1]), dm(c[2]), dm(c[3]), dm(c[4]), dm(c[5]), Math.round(c[6]*1000)); });
 console.log('chimneys', CH.length/7);

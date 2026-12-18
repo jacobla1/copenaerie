@@ -326,6 +326,7 @@ const U = {
   uShM0:{value:cascades[0].mat}, uShM1:{value:cascades[1].mat}, uShT:{value:new THREE.Vector2(1/SHADOW_RES, 1/SHADOW_RES)},
   uOv:{value:null}, uOvB:{value:new THREE.Vector4(0,0,1,1)}, uPhotoGain:{value:0.95}, uPhotoSat:{value:1.8}, uPhotoCon:{value:1.25},
   uNight:{value:0},
+  uEye:{value:new V3()},   // the player's camera, also during the shadow passes (trees fade by distance from it)
 };
 // Aerial photo lookup: a 400 m tile's full-resolution image once it has streamed in, else the whole-map overview.
 const PHOTO = `uniform sampler2D uOv; uniform vec4 uOvB; uniform sampler2D uTex; uniform vec4 uTexB; uniform float uTexOn; uniform float uPhotoGain; uniform float uPhotoSat; uniform float uPhotoCon;
@@ -760,34 +761,57 @@ const outerMat = new THREE.ShaderMaterial({
     }`
 });
 
-const treeVS = `attribute vec4 aTree; attribute vec3 aTint; attribute float aPart;
-  varying vec3 vW; varying vec3 vN; varying vec3 vTint; varying float vPart; varying float vRel;
+// Trees: five shapes (tools/build.mjs). Near the camera each is a trunk, limbs and leaf clumps (buildTrees' templates);
+// further off a single lumpy crown. Between uNear.x and uNear.y metres the two dissolve into each other pixel by pixel,
+// the far crown taking exactly the pixels the near tree gives up, so nothing pops. Wind bends both alike.
+const NEAR_TREES = LITE ? [70, 110] : [150, 210];
+const TREE_GLSL = `uniform float uTime; uniform vec3 uEye; uniform vec2 uNear;
+  float treeSeed(vec2 p){ return fract(sin(dot(p, vec2(12.9898,78.233)))*43758.5453); }
+  // crown base as a share of the height, and where the trunk forks, in crown units below the crown's centre
+  float treeBase(float s){ return s<0.5 ? 0.30 : s<1.5 ? 0.28 : s<2.5 ? 0.26 : s<3.5 ? 0.14 : 0.34; }
+  float treeFork(float s){ return s<1.5 ? -0.6 : s<2.5 ? -0.85 : s<3.5 ? -0.9 : -0.55; }
+  vec3 treeBark(float s){ return s<0.5 ? vec3(0.21,0.17,0.13) : s<1.5 ? vec3(0.36,0.33,0.26) : s<2.5 ? vec3(0.24,0.16,0.13) : s<3.5 ? vec3(0.74,0.72,0.67) : vec3(0.25,0.21,0.16); }
+  float treeFade(vec3 foot, float h){ return clamp((distance(uEye, foot + vec3(0.0, h*0.5, 0.0)) - uNear.x)/(uNear.y - uNear.x), 0.0, 1.0); }
+  // sway: a steady lean downwind plus two slow swings, growing with the square of the height above the foot
+  vec3 treeWind(vec3 rel, float h, float seed){
+    float k = clamp(rel.y/h, 0.0, 1.0); k *= k;
+    float s = 0.35 + 0.6*sin(uTime*1.05 + seed*6.283 + rel.x*0.02) + 0.3*sin(uTime*2.3 + seed*17.0);
+    return vec3(0.92, 0.0, 0.38)*(s*k*h*0.011);
+  }`;
+const TREE_FRAG = `float treeDither(){ return fract(52.9829189*fract(dot(floor(gl_FragCoord.xy), vec2(0.06711056, 0.00583715)))); }`;
+const treeVS = `attribute vec4 aTree; attribute vec4 aTint; attribute float aPart;
+  varying vec3 vW; varying vec3 vN; varying vec3 vTint; varying float vPart; varying float vRel; varying float vFade; varying vec3 vBark;
+  ${TREE_GLSL}
   void main(){
-    float h = aTree.z, r = aTree.w;
-    float seed = fract(sin(dot(aTree.xy, vec2(12.9898,78.233)))*43758.5453);
+    float h = aTree.z, r = aTree.w, sh = aTint.w, seed = treeSeed(aTree.xy);
+    vec3 foot = vec3(aTree.x, ${GROUND.toFixed(1)}, aTree.y);
+    vFade = treeFade(foot, h);
+    if (vFade <= 0.0){ gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }   // drawn by the near trees
+    float base = treeBase(sh), Ry = h*(1.0 - base)*0.5, cy = base*h + Ry;
     vec3 p = position, wp, nn;
     if (aPart < 0.5){
-      float th = max(h - r*1.1, 1.0), tw = 0.1 + r*0.035;
+      float th = cy + treeFork(sh)*Ry, tw = 0.1 + r*0.035;
       wp = vec3(p.x*tw, p.y*th, p.z*tw); nn = vec3(normal.x, 0.0, normal.z);
     } else {
-      float ry = min(r*0.95, h*0.48);
+      float R = r*1.02, ry = Ry*1.02;
       float j = 1.0 + 0.2*sin(p.x*4.1+seed*20.0)*sin(p.y*3.7+seed*13.0)*sin(p.z*4.3+seed*7.0);
-      wp = vec3(p.x*r, p.y*ry, p.z*r)*j + vec3(0.0, h-ry, 0.0); nn = normal*vec3(1.0/r, 1.0/ry, 1.0/r);
+      wp = vec3(p.x*R, p.y*ry, p.z*R)*j + vec3(0.0, cy, 0.0); nn = normal*vec3(1.0/R, 1.0/ry, 1.0/R);
     }
     float a = seed*6.283, cs = cos(a), sn = sin(a);
     wp.xz = mat2(cs,-sn,sn,cs)*wp.xz; nn.xz = mat2(cs,-sn,sn,cs)*nn.xz;
-    wp += vec3(aTree.x, ${GROUND.toFixed(1)}, aTree.y);
-    vW = wp; vN = normalize(nn); vTint = aTint; vPart = aPart; vRel = (wp.y - ${GROUND.toFixed(1)})/h;
+    wp += treeWind(wp, h, seed) + foot;
+    vW = wp; vN = normalize(nn); vTint = aTint.rgb; vPart = aPart; vRel = (wp.y - ${GROUND.toFixed(1)})/h; vBark = treeBark(sh);
     gl_Position = projectionMatrix*viewMatrix*vec4(wp,1.0);
   }`;
 const treeMat = new THREE.ShaderMaterial({
-  uniforms: U,
+  uniforms: Object.assign({ uNear:{value:new THREE.Vector2(...NEAR_TREES)} }, U),
   vertexShader: treeVS,
-  fragmentShader: COMMON + `varying vec3 vW; varying vec3 vN; varying vec3 vTint; varying float vPart; varying float vRel;
+  fragmentShader: COMMON + TREE_FRAG + `varying vec3 vW; varying vec3 vN; varying vec3 vTint; varying float vPart; varying float vRel; varying float vFade; varying vec3 vBark;
     void main(){
+      if (treeDither() >= vFade) discard;
       vec3 n = normalize(vN);
       float leaf = vnoise(vW.xz*0.9 + vW.y*0.8)*0.55 + vnoise(vW.xz*2.3 - vW.y*1.9)*0.45;
-      vec3 alb = vPart < 0.5 ? vec3(0.22,0.17,0.13) : vTint*(0.68 + 0.5*leaf);
+      vec3 alb = vPart < 0.5 ? vBark : vTint*(0.68 + 0.5*leaf);
       alb = pow(alb, vec3(2.2));
       vec3 sn = normalize(n + vec3(0.0,0.35,0.0));
       float sh = shadowAt(vW + n*0.4, sn);
@@ -799,7 +823,87 @@ const treeMat = new THREE.ShaderMaterial({
       gl_FragColor = vec4(applyFog(col, vW), 1.0);
     }`
 });
-const treeDepth = new THREE.ShaderMaterial({ vertexShader: treeVS, fragmentShader: FS_DEPTH });
+const treeDepth = new THREE.ShaderMaterial({ uniforms: treeMat.uniforms, vertexShader: treeVS,
+  fragmentShader: TREE_FRAG + `varying float vFade; void main(){ if (treeDither() >= vFade) discard; gl_FragColor=vec4(1.0); }` });
+
+// The near trees. aC is a point on the trunk or limb's axis, or a leaf clump's centre, in crown units (x and z by the
+// crown radius, y by half the crown's height, from its centre); position is the offset from it: across the wood, by its
+// thickness, or around the clump, by the crown's size. aKind: 0 trunk, 1 limb, 2 leaves.
+const treeNearVS = `attribute vec4 aTree; attribute vec4 aTint; attribute vec3 aC; attribute float aKind;
+  varying vec3 vW; varying vec3 vN; varying vec3 vNc; varying vec3 vTint; varying float vKind; varying float vRel; varying float vFade; varying float vIn; varying vec3 vBark;
+  ${TREE_GLSL}
+  void main(){
+    float h = aTree.z, r = aTree.w, sh = aTint.w, seed = treeSeed(aTree.xy);
+    vec3 foot = vec3(aTree.x, ${GROUND.toFixed(1)}, aTree.y);
+    vFade = treeFade(foot, h);
+    if (vFade >= 1.0){ gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
+    float base = treeBase(sh), Ry = h*(1.0 - base)*0.5, R = r, cy = base*h + Ry, tw = 0.1 + r*0.035;
+    vec3 axis, off, nn, nc;
+    if (aKind < 0.5){ axis = vec3(0.0, aC.y*(cy + treeFork(sh)*Ry), 0.0); off = position*tw; nn = normal; nc = nn; }
+    else {
+      axis = vec3(aC.x*R, cy + aC.y*Ry, aC.z*R);
+      if (aKind < 1.5){ off = position*tw; nn = normal; nc = nn; }
+      else {
+        vec3 S = vec3(R, clamp(Ry, 0.6*R, 1.6*R), R); off = position*S;
+        nc = normalize(normal/S);
+        vec3 e = (axis + off - vec3(0.0, cy, 0.0))/vec3(R, Ry, R);
+        nn = normalize(nc*0.3 + normalize(e/vec3(R, Ry, R))*0.7);   // mostly the crown's roundness, a little each clump's
+        vIn = length(e);
+      }
+    }
+    if (aKind < 1.5) vIn = 1.0;
+    vec3 wp = axis + off;
+    float a = seed*6.283, cs = cos(a), sn = sin(a); mat2 rot = mat2(cs,-sn,sn,cs);
+    wp.xz = rot*wp.xz; nn.xz = rot*nn.xz; nc.xz = rot*nc.xz;
+    wp += treeWind(wp, h, seed);
+    if (aKind > 1.5) wp += nc*0.05*sin(uTime*6.0 + dot(aC, vec3(13.0, 7.0, 11.0)) + seed*30.0);   // leaves flutter
+    wp += foot;
+    vW = wp; vN = normalize(nn); vNc = nc; vTint = aTint.rgb; vKind = aKind; vRel = (wp.y - ${GROUND.toFixed(1)})/h; vBark = treeBark(sh);
+    gl_Position = projectionMatrix*viewMatrix*vec4(wp,1.0);
+  }`;
+// ragged clump edges: where a clump turns away from the eye (or the sun, in the shadow pass) leaves thin out to holes
+const TREE_CUT = `bool treeCut(){
+    if (treeDither() < vFade) return true;
+    if (vKind < 1.5) return false;
+    vec3 V = normalize(cameraPosition - vW);
+    float e = 1.0 - abs(dot(normalize(vNc), V));
+    float hole = vnoise3(vW*3.3);
+    return hole < e*e*1.1 - 0.12;
+  }`;
+const TREE_NEAR_V = `float vnoise3(vec3 p){ float k = floor(p.y), f = p.y - k; f = f*f*(3.0 - 2.0*f);   // two noise slices, blended up y
+    return mix(vnoise(p.xz + k*17.13), vnoise(p.xz + (k + 1.0)*17.13), f); }
+  varying vec3 vW; varying vec3 vN; varying vec3 vNc; varying vec3 vTint; varying float vKind; varying float vRel; varying float vFade; varying float vIn; varying vec3 vBark;`;
+const treeNearMat = new THREE.ShaderMaterial({
+  uniforms: treeMat.uniforms,
+  vertexShader: treeNearVS,
+  fragmentShader: COMMON + TREE_FRAG + TREE_NEAR_V + TREE_CUT + `
+    void main(){
+      if (treeCut()) discard;
+      vec3 n = normalize(vN);
+      vec3 alb;
+      if (vKind > 1.5){
+        // leaf-sized flecks from noise in two crossing planes, so it doesn't streak
+        float f = vnoise3(vW*7.0);
+        alb = vTint*(0.7 + 0.45*smoothstep(0.25, 0.8, f));
+      } else {
+        float b = vnoise(vec2(vW.x + vW.z, vW.y*3.0)*2.5);
+        alb = vBark*(0.75 + 0.4*b);
+        if (vBark.r > 0.6) alb *= 1.0 - 0.75*step(0.72, vnoise(vec2((vW.x+vW.z)*6.0, vW.y*9.0)));   // birch's dark marks
+      }
+      alb = pow(alb, vec3(2.2));
+      float sh = shadowAt(vW + n*0.4, normalize(n + vec3(0.0,0.35,0.0)));
+      if (vKind > 1.5) sh = 0.3 + 0.7*sh;   // leaves let some light through, so a crown's shade on itself stays soft
+      float wrap = clamp(dot(n, uSunDir)*0.6 + 0.4, 0.0, 1.0);
+      float occ = vKind > 1.5 ? clamp(0.35 + 0.65*vIn, 0.35, 1.0) : 0.6;   // the crown's inside is darker
+      vec3 amb = nightAmb(mix(vec3(0.07,0.07,0.05), vec3(0.17,0.22,0.36), n.y*0.5+0.5) * (0.55 + 0.45*clamp(vRel,0.0,1.0)));
+      vec3 col = alb*(uSunCol*wrap*sh*0.9 + amb)*occ;
+      vec3 V = normalize(cameraPosition - vW);
+      if (vKind > 1.5) col += alb*uSunCol*0.35*pow(max(dot(-V, uSunDir), 0.0), 4.0)*sh;
+      gl_FragColor = vec4(applyFog(col, vW), 1.0);
+    }`
+});
+const treeNearDepth = new THREE.ShaderMaterial({ uniforms: treeMat.uniforms, vertexShader: treeNearVS,
+  fragmentShader: COMMON + TREE_FRAG + TREE_NEAR_V + TREE_CUT + `void main(){ if (treeCut()) discard; gl_FragColor=vec4(1.0); }` });
 
 const skyMat = new THREE.ShaderMaterial({
   uniforms: U, depthWrite:false, depthTest:false, side:THREE.BackSide,
@@ -1533,7 +1637,7 @@ async function generate(){
     const base = boat ? 0 : 0, top = (boat ? 0.25 : GROUND) + h;
     // facade kind and colour from BBR wall material and construction year
     let kind = 1, pal;
-    if (wall===96 || Math.hypot(cx-NYT.lift.x, cz-NYT.lift.z)<1.5){ nextRoof(RF); nextFacade(FD); continue; }  // under a hand-built landmark
+    if (wall===96 || Math.hypot(cx-NYT.lift.x, cz-NYT.lift.z)<1.5 || NYT.m1Lifts.some(L=>Math.hypot(cx-L.x, cz-L.z)<1.5)){ nextRoof(RF); nextFacade(FD); continue; }  // under a hand-built landmark
     if (boat){ const hb=HOUSEBOATS.find(b=>Math.hypot(b.x-cx, b.z-cz)<6); if (hb){ hb.ring=outer; nextRoof(RF); nextFacade(FD); continue; } }
     if (wall===97){ kind = 13; pal = [colW]; }                 // a landmark's plain stone body
     else if (wall===95){ kind = 5; pal = [colW]; }             // Christiansborg's palace: its own rows of windows
@@ -1627,6 +1731,7 @@ async function generate(){
   buildChimneys();
   setLoad('Kerbs, cars and bikes', 0.62); await tick();
   ROUTES=decodeRoutes(await routesP);
+  planTraffic();   // before the streets: its signal heads take over some of the mapped posts
   buildStreets();
 
   setLoad('Quays and bridges', 0.64); await tick();
@@ -1662,7 +1767,6 @@ async function generate(){
   for (const b of spans) buildDeck(b);
   buildBoats();
   buildHouseboats();
-  planTraffic();   // its signal poles go into the tiles
   for (const [k,T] of tiles){
     if (!T.n) continue;
     const g=T.mesh();
@@ -1693,7 +1797,7 @@ async function generate(){
   setLoad('Painting the streets', 0.7); await tick();
   paintGround(waterRings);
 
-  setLoad('Planting '+(city.trees.length/4).toLocaleString('en')+' trees', 0.8); await tick();
+  setLoad('Planting '+(city.trees.length/5).toLocaleString('en')+' trees', 0.8); await tick();
   buildTrees();
 
   buildMovers();
@@ -2067,6 +2171,7 @@ function buildStreets(){
   }
   const M=city.mast||[];
   for (let i=0;i<M.length;i+=2){
+    if (SIGNAL_MASTS.has(i)) continue;   // carries a traffic light
     const x=M[i]/10, z=M[i+1]/10, T=nearTileFor(x,z), r=hash(x*0.53+z*0.91);
     if (r<0.55){ // street light on a pole
       const h=5.5+r*2; box(T, x, z, 0, 0.07, 0.07, GROUND, GROUND+h, [58,60,62]);
@@ -2463,27 +2568,45 @@ function routeNear(x,z,r){
     }
   return false;
 }
+// Each head goes on the post GeoDanmark maps just past its stop line on the right, if there is one (a signal post
+// stands there; lamp and sign posts look the same in the map); otherwise on the pavement behind the mapped kerb.
+const SIGNAL_MASTS=new Set();
 function buildSignals(lanes){
-  const heads=[], P=[0,0,0,0], pole=[96,100,102], black=[30,32,34];
+  const heads=[], P=[0,0,0,0], pole=[96,100,102], black=[30,32,34], M=city.mast||[], MG=new Map();
+  for(let i=0;i<M.length;i+=2){ const k=kk(M[i]/10,M[i+1]/10); if(!MG.has(k)) MG.set(k,[]); MG.get(k).push(i); }
+  const postNear=(x,z,hx,hz)=>{ let best=null, bd=Infinity;
+    for(let dx=-2;dx<=2;dx++) for(let dz=-2;dz<=2;dz++) for(const i of MG.get(kk(x+dx*8,z+dz*8))||[]){
+      const mx=M[i]/10-x, mz=M[i+1]/10-z, a=mx*hx+mz*hz, r=-mx*hz+mz*hx;
+      if(a<-3 || a>6 || r<2.2 || r>14) continue;
+      const d=r+Math.abs(a)*.5; if(d<bd && !routeNear(M[i]/10,M[i+1]/10,1.9)){ bd=d; best=i; } }
+    return best; };
   for(const lane of lanes) for(const st of lane.stops){
     if(st.s<3) continue;   // a route that begins inside the junction has no approach to stand a light by
-    lanePoint2(lane, st.s, P); const [x,z,hx,hz]=P;
-    // on the pavement behind the first kerb to the right, clear of every lane, not in a house or the water
-    let q=null;
-    const kd=kerbAlong(x,z,-hz,hx,12);   // past a parking lane and a cycle track on the widest streets
-    for(const d of [kd+.6, kd+1.1]){ if(!isFinite(d)) continue;
-      const px=x-hz*d, pz=z+hx*d, y=surfaceAt(px,pz);
-      if(isWater(px,pz) || y>GROUND+.6 || routeNear(px,pz,1.9)) continue;
-      q=[px,pz,Math.max(GROUND,y)]; break;
+    // on a mapped post just past the stop line on the right, else on the pavement behind the first kerb to the right,
+    // clear of every lane, not in a house or the water; where the junction mouth has no kerb, a few metres back
+    let q=null, hx, hz;
+    for(const back of [0,4,8,12,16]){ if(back>st.s) break;
+      lanePoint2(lane, st.s-back, P); const x=P[0], z=P[1]; hx=P[2]; hz=P[3];
+      const mi=back ? null : postNear(x,z,hx,hz);
+      if(mi!==null){ const px=M[mi]/10, pz=M[mi+1]/10; if(!isWater(px,pz) && surfaceAt(px,pz)<=GROUND+.6){ q=[px,pz,Math.max(GROUND,surfaceAt(px,pz)),mi]; break; } }
+      const kd=kerbAlong(x,z,-hz,hx,12);   // past a parking lane and a cycle track on the widest streets
+      for(const d of [kd+.6, kd+1.1]){ if(!isFinite(d)) continue;
+        const px=x-hz*d, pz=z+hx*d, y=surfaceAt(px,pz);
+        if(isWater(px,pz) || y>GROUND+.6 || routeNear(px,pz,1.9)) continue;
+        q=[px,pz,Math.max(GROUND,y)]; break;
+      }
+      if(q) break;
     }
     if(!q || heads.some(h=>Math.hypot(h.x-q[0],h.z-q[1])<1.5 && h.hx*hx+h.hz*hz>.7)) continue;
-    const [px,pz,y]=q, T=tileFor(px,pz), a=Math.atan2(hz,hx);
-    box(T,px,pz,a,.055,.055,y,y+3.3,pole,19);
+    const [px,pz,y,mi2]=q, T=tileFor(px,pz), a=Math.atan2(hz,hx);
+    if(mi2!==undefined) SIGNAL_MASTS.add(mi2);
+    // one pole, however many heads it carries
+    if(!heads.some(h=>Math.hypot(h.x-px,h.z-pz)<.3)) box(T,px,pz,a,.055,.055,y,y+3.3,pole,19);
     box(T,px-hx*.04,pz-hz*.04,a,.1,.17,y+2.25,y+3.2,black,19);
     for(let k=0;k<3;k++) box(T,px-hx*.2,pz-hz*.2,a,.06,.12,y+3.1-k*.3,y+3.12-k*.3,black,19);   // a visor over each lamp
     { const ix=Math.floor((px-bounds[0])/HCELL), iz=Math.floor((pz-bounds[1])/HCELL), j=iz*HW+ix, v=Math.round((y+3.3)*10);   // the pole's own cell: too thin to fill any by centre
       if(ix>=0 && iz>=0 && ix<HW && iz<HH && v>H2[j]) H2[j]=v; }
-    heads.push({x:px, z:pz, y, hx, hz, st, state:-1});
+    heads.push({x:px, z:pz, y, hx, hz, st, post:mi2!==undefined, state:-1});
   }
   return heads;
 }
@@ -3329,6 +3452,8 @@ const NYT = (()=>{
   const m1Lifts=[
     { x:91.0,  z:71.5,  a:1.32, hl:1.8, hw:1.6, h:4.65 },
     { x:103.0, z:113.8, a:1.32, hl:2.0, hw:1.75, h:4.55 },
+    // a third, lower glass pavilion without M signs: BBR's 11 m² footprint, 3.8 m from the laser scan, glass in the oblique photos
+    { x:90.0,  z:116.1, a:1.242, hl:2.33, hw:1.2, h:3.8, plain:1 },
   ];
   const pyramids=[
     { x:93.6,  z:80.9,  a:1.32, s:3.5, h:2.30 },
@@ -3723,14 +3848,15 @@ function buildNytorv(c5){
     const at2=(u,v)=>[x+u*ca-v*sa, z+u*sa+v*ca], Q=(u,v,y)=>[x+u*ca-v*sa, G0+y, z+u*sa+v*ca];
     const bar=(u,v,du,dv,y0,y1,c,k)=>box(t, ...at2(u,v), a, du, dv, G0+y0, G0+y1, c, k||19);
     bar(0,0, hl,hw, 0,0.06, sGranD,19);
-    for (const v of [-1,1]){ bar(0,v*(hw-0.07), hl,0.07, 0.06,0.34, sGranD,19); for (const y of [2.40,3.55,h-0.22]) bar(0,v*(hw-0.05), hl,0.05, y,y+0.09, steel); for (const u of [-1,0,1]) bar(u*(hl-0.06),v*(hw-0.06), 0.06,0.06, 0.06,h-0.14, steel); }
-    for (const u of [-1,1]){ for (const y of [2.40,3.55,h-0.22]) bar(u*(hl-0.05),0, 0.05,hw, y,y+0.09, steel); }
+    const rails=[2.40,3.55].filter(y=>y<h-0.6).concat([h-0.22]);
+    for (const v of [-1,1]){ bar(0,v*(hw-0.07), hl,0.07, 0.06,0.34, sGranD,19); for (const y of rails) bar(0,v*(hw-0.05), hl,0.05, y,y+0.09, steel); for (const u of [-1,0,1]) bar(u*(hl-0.06),v*(hw-0.06), 0.06,0.06, 0.06,h-0.14, steel); }
+    for (const u of [-1,1]){ for (const y of rails) bar(u*(hl-0.05),0, 0.05,hw, y,y+0.09, steel); }
     bar(0,0, hl+0.08,hw+0.08, h-0.14,h, [176,182,182]);
     for (const u of [-0.75,0.75]) for (const v of [-0.75,0.75]) bar(u,v, 0.06,0.06, 0.06,h-0.14, dark);
-    bar(0,0, 0.72,0.72, 0.06,2.25, car); bar(0,0, 0.85,0.85, 3.45,3.70, dark);
+    bar(0,0, 0.72,0.72, 0.06,2.25, car); bar(0,0, 0.85,0.85, Math.min(3.45,h-0.6),Math.min(3.70,h-0.35), dark);
     bar(0,0, 0.70,0.05, h-0.22,h-0.17, [255,235,190],18);                                       // tucked ceiling strip light
-    for (const v of [-1,1]){ bar(0,v*(hw+0.02), hl*0.78,0.04, 2.52,2.82, [22,24,26]); metroM(t, ...at2(0,v*(hw-0.18)), a, G0+3.65, 0.82, 13); }
-    for (const u of [-1,1]) metroM(t, ...at2(u*(hl-0.18),0), a+Math.PI/2, G0+3.65, 0.82, 13);
+    if (!L.plain) for (const v of [-1,1]){ bar(0,v*(hw+0.02), hl*0.78,0.04, 2.52,2.82, [22,24,26]); metroM(t, ...at2(0,v*(hw-0.18)), a, G0+3.65, 0.82, 13); }
+    if (!L.plain) for (const u of [-1,1]) metroM(t, ...at2(u*(hl-0.18),0), a+Math.PI/2, G0+3.65, 0.82, 13);
     const U1=hl-0.03, W1=hw-0.03, y0=0.34, y1=h-0.14;
     addPaneQuad(Q(-U1,-W1,y0),Q(U1,-W1,y0),Q(U1,-W1,y1),Q(-U1,-W1,y1));
     addPaneQuad(Q(U1,-W1,y0),Q(U1,W1,y0),Q(U1,W1,y1),Q(U1,-W1,y1));
@@ -5770,8 +5896,9 @@ const HOUSEBOATS=[
   { x:557.8, z:52.5, hull:[118,96,80], deck:1.3, cabins:[{a:.04,b:.92,top:3.0,inset:.25,glass:1,ridge:3.9}] },
   // an open aft deck, a long low cabin with rooflights, a raised white wheelhouse forward
   { x:416.9, z:16.7, hull:[44,44,50], deck:1.5, cabins:[{a:.13,b:.7,top:3.0,inset:.4},{a:.7,b:.86,top:4.3,inset:.6}] },
-  // a small motor boat with a teal cabin roof
-  { x:523.0, z:37.4, hull:[140,44,38], deck:1.2, cabins:[{a:.36,b:.78,top:2.8,inset:.5}] },
+  // a small motor boat with a teal cabin roof; white hull from the aerial photo (the oblique photos, flown another day,
+  // show a different boat at this berth)
+  { x:523.0, z:37.4, hull:[222,222,218], deck:1.2, cabins:[{a:.36,b:.78,top:2.8,inset:.5}] },
 ];
 function buildHouseboats(){
   const ux=0.9117, uz=0.411, white=[232,230,224], win=[54,60,66];
@@ -5932,42 +6059,139 @@ function paintGround(waterRings){
   water = new THREE.Mesh(wg, waterMat); water.frustumCulled=false; water.renderOrder=1; scene.add(water);   // after the city, so only the water in sight is shaded
 }
 
-function buildTrees(){
-  // base shape: an open trunk plus a lumpy crown, tagged per vertex with aPart
-  const trunk = new THREE.CylinderGeometry(1, 1.3, 1, 6, 1, true).toNonIndexed(); trunk.translate(0, 0.5, 0);
-  const crown = new THREE.IcosahedronGeometry(1, 1).toNonIndexed();
-  const cn = crown.attributes.position; const cnor = new Float32Array(cn.count*3);
-  for (let i=0;i<cn.count;i++){ const v=new V3(cn.getX(i),cn.getY(i),cn.getZ(i)).normalize(); cnor[i*3]=v.x; cnor[i*3+1]=v.y; cnor[i*3+2]=v.z; }
-  const tp=trunk.attributes.position.array, tn=trunk.attributes.normal.array, nT=tp.length/3, nC=cn.count;
-  const pos=new Float32Array((nT+nC)*3), nor=new Float32Array((nT+nC)*3), part=new Float32Array(nT+nC);
-  pos.set(tp,0); pos.set(cn.array, nT*3); nor.set(tn,0); nor.set(cnor, nT*3); part.fill(1, nT);
-  const base = { position:new THREE.BufferAttribute(pos,3), normal:new THREE.BufferAttribute(nor,3), aPart:new THREE.BufferAttribute(part,1) };
-  const T=city.trees, groups=new Map();
-  const autumn=[[0.27,0.36,0.13],[0.31,0.38,0.12],[0.23,0.31,0.12],[0.44,0.44,0.14],[0.55,0.44,0.13],[0.62,0.36,0.12],[0.36,0.40,0.14],[0.5,0.26,0.12]];
-  const wts=[0.24,0.2,0.16,0.14,0.1,0.06,0.06,0.04];
-  const addTree=(x, z, h, r)=>{
-    const k=Math.floor((x-bounds[0])/TILE)+','+Math.floor((z-bounds[1])/TILE);
-    let g=groups.get(k); if (!g){ g={ a:[], t:[], x:0, z:0, n:0 }; groups.set(k,g); }
-    let u=hash(x*0.37+z*1.91), c=autumn[0]; for (let j=0,s=0;j<wts.length;j++){ s+=wts[j]; if (u<=s){ c=autumn[j]; break; } }
-    const b=0.85+hash(x+z)*0.3;
-    g.a.push(x,z,h,Math.max(r, 1.2)); g.t.push(c[0]*b,c[1]*b,c[2]*b); g.x+=x; g.z+=z; g.n++;
+// Per shape: leaf clumps (count, size, how far out, from how low to how high in the crown, whether a big core clump fills
+// the middle) and the autumn colours it turns, with their weights.
+const TREE_SHAPES=[
+  { n:14, size:0.42, rho:0.66, lo:-0.55, hi:0.70, core:1.3, fork:-0.6,  tint:[[0.27,0.36,0.13],[0.31,0.38,0.12],[0.44,0.44,0.14],[0.55,0.48,0.15],[0.36,0.40,0.14]], w:[0.25,0.25,0.2,0.15,0.15] },  // lime, maple, oak
+  { n:15, size:0.42, rho:0.72, lo:-0.25, hi:0.75, core:1.3, fork:-0.6,  tint:[[0.23,0.31,0.12],[0.31,0.38,0.12],[0.55,0.44,0.13],[0.50,0.30,0.12],[0.44,0.36,0.13]], w:[0.25,0.25,0.2,0.15,0.15] },  // chestnut, plane
+  { n:11, size:0.46, rho:0.68, lo:-0.45, hi:0.70, core:1.2, fork:-0.85, tint:[[0.31,0.36,0.13],[0.62,0.36,0.12],[0.50,0.24,0.12],[0.44,0.44,0.14],[0.58,0.30,0.14]], w:[0.25,0.2,0.2,0.2,0.15] },    // cherry, apple, rowan
+  { n:14, size:0.55, rho:0.34, lo:-0.85, hi:0.85, core:0,   fork:-0.9,  tint:[[0.44,0.44,0.14],[0.56,0.48,0.15],[0.31,0.38,0.12],[0.50,0.46,0.16]], w:[0.3,0.3,0.2,0.2] },                       // birch, poplar
+  { n:12, size:0.34, rho:0.78, lo:-0.45, hi:0.70, core:0.6, fork:-0.55, tint:[[0.36,0.40,0.14],[0.40,0.42,0.16],[0.27,0.36,0.13],[0.48,0.46,0.16]], w:[0.3,0.3,0.2,0.2] },                       // robinia, willow
+];
+// One template per shape and variant: tapered trunk, a limb to each clump with a twig off it, and jittered leaf balls.
+function treeTemplate(si, variant){
+  const S=TREE_SHAPES[si]; let rs=1+si*31+variant*977; const rnd=()=>{ rs=(rs*16807)%2147483647; return (rs-1)/2147483646; };
+  const P=[], N=[], C=[], K=[], I=[];   // indexed: every corner is shaded once
+  const sub=(a,b)=>[a[0]-b[0],a[1]-b[1],a[2]-b[2]], cross=(a,b)=>[a[1]*b[2]-a[2]*b[1], a[2]*b[0]-a[0]*b[2], a[0]*b[1]-a[1]*b[0]], nrm=a=>{ const l=Math.hypot(...a)||1; return [a[0]/l,a[1]/l,a[2]/l]; };
+  const tube=(a,b,ra,rb,kind,m)=>{
+    const d=nrm(sub(b,a)), u=nrm(cross(d, Math.abs(d[1])<0.9 ? [0,1,0] : [1,0,0])), w=cross(d,u), o=K.length;
+    for (let i=0;i<m;i++){
+      const t=i/m*Math.PI*2, q=[u[0]*Math.cos(t)+w[0]*Math.sin(t), u[1]*Math.cos(t)+w[1]*Math.sin(t), u[2]*Math.cos(t)+w[2]*Math.sin(t)];
+      for (const [c,r] of [[a,ra],[b,rb]]){ P.push(q[0]*r,q[1]*r,q[2]*r); N.push(...q); C.push(...c); K.push(kind); }
+      const j=(i+1)%m; I.push(o+i*2, o+i*2+1, o+j*2+1, o+i*2, o+j*2+1, o+j*2);
+    }
   };
-  for (let i=0;i<T.length;i+=4){
+  tube([0,0,0],[0,0.55,0],1.3,1.0,0,7); tube([0,0.55,0],[0,1,0],1.0,0.8,0,7);
+  const clumps=[];
+  for (let i=0;i<S.n;i++){
+    const u=S.lo+(S.hi-S.lo)*(i+0.5)/S.n+(rnd()-0.5)*0.15, th=i*2.39996+rnd()*0.6;
+    const rho=S.rho*Math.sqrt(Math.max(0.05,1-u*u))*(0.85+0.3*rnd());
+    clumps.push([[rho*Math.cos(th), u, rho*Math.sin(th)], S.size*(0.85+0.3*rnd())]);
+  }
+  clumps.push([[0,S.hi+0.08,0], S.size*1.05]);
+  if (S.core) clumps.push([[0,0.05,0], S.size*S.core]);
+  const fork=[0,S.fork,0];
+  for (const [c] of clumps){
+    if (Math.hypot(c[0],c[2])<0.05) continue;
+    const e=[c[0]*0.85, c[1]*0.85+0.1*0.15, c[2]*0.85]; tube(fork, e, 0.55, 0.22, 1, 5);
+    const m=[fork[0]+(e[0]-fork[0])*0.55, fork[1]+(e[1]-fork[1])*0.55, fork[2]+(e[2]-fork[2])*0.55], tw=rnd()*6.28;
+    tube(m, [m[0]+Math.cos(tw)*0.3, m[1]+0.25, m[2]+Math.sin(tw)*0.3], 0.28, 0.1, 1, 4);
+  }
+  // one ball's shared corners: the icosahedron's 240 triangle corners welded to its 42 points
+  const ico=new THREE.IcosahedronGeometry(1,1).attributes.position, vs=[], vi=[], seen=new Map();
+  for (let i=0;i<ico.count;i++){ const v=[ico.getX(i),ico.getY(i),ico.getZ(i)], key=v.map(t=>t.toFixed(4)).join();
+    if (!seen.has(key)){ seen.set(key, vs.length); vs.push(v); } vi.push(seen.get(key)); }
+  for (const [c,sz] of clumps){
+    const ph=rnd()*20, o=K.length;
+    for (const v of vs){ const j=1+0.18*Math.sin(v[0]*4.1+ph)*Math.sin(v[1]*3.7+ph*1.3)*Math.sin(v[2]*4.3+ph*0.7);
+      P.push(v[0]*sz*j, v[1]*sz*j, v[2]*sz*j); N.push(...v); C.push(...c); K.push(2); }
+    for (const k of vi) I.push(o+k);
+  }
+  const g=new THREE.InstancedBufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(P,3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(N,3));
+  g.setAttribute('aC', new THREE.Float32BufferAttribute(C,3)); g.setAttribute('aKind', new THREE.Float32BufferAttribute(K,1));
+  g.setIndex(I); return g;
+}
+const TREES={ n:0, x:null, z:null, h:null, r:null, a:null, t:null, grid:new Map(), near:[], last:new V3(1e9,0,0), lastYaw:0 };
+const TREE_CELL=40, treeKey=(x,z)=>Math.floor(x/TREE_CELL)*8192+Math.floor(z/TREE_CELL);
+function buildTrees(){
+  // far crowns: an open trunk plus a lumpy ball, tagged per vertex with aPart; indexed, so 17,900 trees shade 56 corners
+  // each rather than 276
+  const trunk = new THREE.CylinderGeometry(1, 1.3, 1, 6, 1, true); trunk.translate(0, 0.5, 0);
+  const ico = new THREE.IcosahedronGeometry(1, 1).attributes.position, vs=[], vi=[], seen=new Map();
+  for (let i=0;i<ico.count;i++){ const v=[ico.getX(i),ico.getY(i),ico.getZ(i)], key=v.map(t=>t.toFixed(4)).join();
+    if (!seen.has(key)){ seen.set(key, vs.length); vs.push(v); } vi.push(seen.get(key)); }
+  const tp=trunk.attributes.position.array, tn=trunk.attributes.normal.array, nT=tp.length/3, nC=vs.length;
+  const pos=new Float32Array((nT+nC)*3), nor=new Float32Array((nT+nC)*3), part=new Float32Array(nT+nC);
+  pos.set(tp,0); nor.set(tn,0); vs.forEach((v,i)=>{ pos.set(v,(nT+i)*3); nor.set(v,(nT+i)*3); }); part.fill(1, nT);
+  const idx=[...trunk.index.array, ...vi.map(k=>k+nT)];
+  const base = { position:new THREE.BufferAttribute(pos,3), normal:new THREE.BufferAttribute(nor,3), aPart:new THREE.BufferAttribute(part,1) };
+  const T=city.trees, groups=new Map(), all=[];
+  const addTree=(x, z, h, r, k)=>{
+    const key=Math.floor((x-bounds[0])/TILE)+','+Math.floor((z-bounds[1])/TILE);
+    let g=groups.get(key); if (!g){ g={ a:[], t:[], x:0, z:0, n:0 }; groups.set(key,g); }
+    const S=TREE_SHAPES[k]; let u=hash(x*0.37+z*1.91), c=S.tint[0]; for (let j=0,s=0;j<S.w.length;j++){ s+=S.w[j]; if (u<=s){ c=S.tint[j]; break; } }
+    const b=0.85+hash(x+z)*0.3, a=[x,z,h,Math.max(r, 1.2)], t=[c[0]*b,c[1]*b,c[2]*b,k];
+    g.a.push(...a); g.t.push(...t); g.x+=x; g.z+=z; g.n++; all.push(a,t);
+  };
+  for (let i=0;i<T.length;i+=5){
     const x=T[i]/10, z=T[i+1]/10, h=T[i+2]/10, r=T[i+3]/10;
     const [nu,nw]=NYT.uw(x,z); if (Math.hypot(nu/54, nw/43)<1) continue;   // replaced by NYT's measured double ring
-    addTree(x, z, h, r);
+    addTree(x, z, h, r, T[i+4]);
   }
-  for (const [x,z,h,r] of NYT.trees) addTree(x, z, h, r);
+  for (const [x,z,h,r] of NYT.trees) addTree(x, z, h, r, 0);
   for (const [k,g] of groups){
     const geo=new THREE.InstancedBufferGeometry();
     for (const n in base) geo.setAttribute(n, base[n]);
+    geo.setIndex(idx);
     geo.setAttribute('aTree', new THREE.InstancedBufferAttribute(new Float32Array(g.a),4));
-    geo.setAttribute('aTint', new THREE.InstancedBufferAttribute(new Float32Array(g.t),3));
+    geo.setAttribute('aTint', new THREE.InstancedBufferAttribute(new Float32Array(g.t),4));
     geo.instanceCount=g.n;
     geo.boundingSphere=new THREE.Sphere(new V3(g.x/g.n, 10, g.z/g.n), TILE*0.75);
     const m=new THREE.Mesh(geo, treeMat); m.userData.tree=true; scene.add(m);
     const sm=new THREE.Mesh(geo, treeDepth); sm.userData.tree=true; shadowScene.add(sm);
   }
+  // near trees: every tree's numbers kept for picking, binned on a grid; one mesh per shape and variant, refilled as
+  // the camera moves (updateNearTrees)
+  const n=all.length/2; TREES.n=n; TREES.a=new Float32Array(n*4); TREES.t=new Float32Array(n*4);
+  for (let i=0;i<n;i++){ TREES.a.set(all[i*2],i*4); TREES.t.set(all[i*2+1],i*4);
+    const key=treeKey(all[i*2][0], all[i*2][1]); if (!TREES.grid.has(key)) TREES.grid.set(key,[]); TREES.grid.get(key).push(i); }
+  for (let si=0;si<TREE_SHAPES.length;si++) for (let v=0;v<2;v++){
+    const geo=treeTemplate(si, v), cap=256;
+    geo.setAttribute('aTree', new THREE.InstancedBufferAttribute(new Float32Array(cap*4),4));
+    geo.setAttribute('aTint', new THREE.InstancedBufferAttribute(new Float32Array(cap*4),4));
+    geo.instanceCount=0; geo.boundingSphere=new THREE.Sphere(new V3(), 1e5);
+    const m=new THREE.Mesh(geo, treeNearMat); m.frustumCulled=false; m.userData.tree=true; scene.add(m);
+    const sm=new THREE.Mesh(geo, treeNearDepth); sm.frustumCulled=false; sm.userData.tree=true; shadowScene.add(sm);
+    TREES.near.push({ geo, cap, si, v });
+  }
+}
+// Pick the trees close enough to draw in full: within the fade's outer edge, and not well behind the camera (a little
+// behind still casts shadows forward). Redone when the camera has moved 6 m or turned.
+const _tf=new V3();
+function updateNearTrees(){
+  if (!TREES.n) return;
+  camera.getWorldDirection(_tf); const yaw=Math.atan2(_tf.x,_tf.z);
+  const cp=camera.position;
+  if (cp.distanceToSquared(TREES.last)<36 && Math.abs(Math.atan2(Math.sin(yaw-TREES.lastYaw), Math.cos(yaw-TREES.lastYaw)))<0.12) return;
+  TREES.last.copy(cp); TREES.lastYaw=yaw;
+  const R=NEAR_TREES[1], fx=_tf.x, fz=_tf.z, fl=Math.hypot(fx,fz)||1, lists=TREES.near.map(()=>[]);
+  const c0=Math.floor((cp.x-R)/TREE_CELL), c1=Math.floor((cp.x+R)/TREE_CELL), d0=Math.floor((cp.z-R)/TREE_CELL), d1=Math.floor((cp.z+R)/TREE_CELL);
+  for (let cx=c0;cx<=c1;cx++) for (let cz=d0;cz<=d1;cz++) for (const i of TREES.grid.get(cx*8192+cz)||[]){
+    const x=TREES.a[i*4], z=TREES.a[i*4+1], h=TREES.a[i*4+2], dx=x-cp.x, dz=z-cp.z, dy=GROUND+h*0.5-cp.y;
+    if (dx*dx+dy*dy+dz*dz > R*R) continue;
+    if ((dx*fx+dz*fz)/fl < -40) continue;
+    const si=TREES.t[i*4+3], v=hash(x*1.3+z*0.7)<0.5 ? 0 : 1; lists[si*2+v].push(i);
+  }
+  TREES.near.forEach((m,k)=>{
+    const L=lists[k];
+    if (L.length>m.cap){ m.cap=Math.ceil(L.length*1.5);
+      m.geo.setAttribute('aTree', new THREE.InstancedBufferAttribute(new Float32Array(m.cap*4),4));
+      m.geo.setAttribute('aTint', new THREE.InstancedBufferAttribute(new Float32Array(m.cap*4),4)); }
+    const A=m.geo.attributes.aTree, T=m.geo.attributes.aTint;
+    L.forEach((i,j)=>{ A.array.set(TREES.a.subarray(i*4,i*4+4), j*4); T.array.set(TREES.t.subarray(i*4,i*4+4), j*4); });
+    A.needsUpdate=true; T.needsUpdate=true; m.geo.instanceCount=L.length;
+  });
 }
 
 function buildSky(){
@@ -6348,6 +6572,7 @@ function updateShadows(){
 
 function render(){
   camera.updateMatrixWorld();
+  U.uEye.value.copy(camera.position); updateNearTrees();
   updateShadows();
   updateReflCam();
   water.visible=false; dust.visible=false;

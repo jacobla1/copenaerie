@@ -128,11 +128,11 @@ A temporary cars-only lite test in desktop Chrome, alternating drawing on and of
 
 ## 3. Trees and greenery
 
-Today: 17,900 trees share one faceted ball shape.
+Today: 17,900 trees in five shapes from the municipality's tree register, detailed near the camera, swaying in the wind.
 
-- [ ] 4–5 tree types with real branches and leafy crowns
-- [ ] Simpler versions for far away, without visible popping
-- [ ] Crowns that sway in the wind, and their shadows
+- [x] 4–5 tree types with real branches and leafy crowns
+- [x] Simpler versions for far away, without visible popping
+- [x] Crowns that sway in the wind, and their shadows
 - [ ] Hedges and shrubs
 - [ ] Grass close up in the parks
 
@@ -161,6 +161,7 @@ Today: the windows are good, but walls are plain and some are blank.
 
 ## Log
 
+- **2026-12-18:** Trees in five shapes from the genus in Københavns Kommune's tree register (`trae_basis`, added to `tools/fetch.sh`): 2,901 detected trees stand on a register tree, 5,112 take the commonest shape within 40 m, 9,850 are guessed. Near the camera (150 m, 70 m in lite) each is a trunk, limbs and leaf clumps with ragged edges and leaf flecks; further off the old crown, now indexed (56 corners instead of 276), dissolving into the near trees by a screen dither between 150 and 210 m. Wind sways both, and their shadows. Frame time is lower than before in most views (Nyhavn 11 against 12.5 ms, lite 9.6 against 11.5) and up to 1.1 ms higher over the dense park. Signal heads now stand on GeoDanmark's mapped posts where one is just past the stop line (32), and step back along the lane where the junction mouth has no kerb: 201 heads, up from 144; 3 stop lines still have none. The plain BBR box at (90, 116) outside Magasin is a third, lower glass pavilion (3.8 m from the laser scan, glass in full-resolution oblique crops). The small houseboat's hull is white again: the oblique photos were flown on another day, with a different red boat at that berth. Still open: hedges, shrubs and grass; autumn colours by eye; the 9,850 guessed shapes.
 - **2026-12-18:** Moving traffic gets traffic lights wherever two routes cross or merge within a car's width (74 junctions; those closer than a bus can wait between are one), timed by Webster's method from the routes' traffic (cycles 40–120 s), with 144 signal heads on poles behind the mapped kerbs (`city.kerb`) whose lamps follow the phases and glow at night. Cars follow and queue, enter a junction only if there is room beyond it, and now and then take one of 103 right turns that cross no route on the same green. Routes through a junction loaded above 85% carry fewer cars. The two directions of a street are pushed 2.8 m apart where they came out closer (457 of 4,073 route points, median 0.21 m, at most 1.44 m), never to within 1 m of a kerb. Over two minutes, overlaps between cars fell from 127 to 0, and none in ten minutes; queues stay level. Parked cars that reach into a moving lane (about 195 of 21,000, mostly where OpenStreetMap parking areas cover the carriageway) are left out. Cyclists have eyes, brows, nose, mouth and hair under the cap. Nyhavn's four BBR houseboats, until now plain 2.5–3.9 m boxes, are boats: hull outline from BBR, cabin tops from the laser scan (2.8–6.4 m above the water), roofs and decks draped with the aerial photo, hull colours from the canal side in the oblique photos, window rows by eye and lit at night, solid in `H2`. Frame times unchanged, full and lite. Still flawed: 71 of 215 stop lines have no mapped kerb within 12 m to the right and get no signal head; no left turns; the laser scan caught only half of the small red-hulled houseboat, which seems to have moved between scan and photo; faces read only close up.
 
 - **2026-12-17:** Electric Damen Ferry 2306 E3 harbour buses (23.3 × 6.0 m, Movia yellow with green electric stripe, stepped smoked glazing, forward-raked wheelhouse, open bow deck and Dannebrog) and 20 Nyhavn vessels (placed from the 10 cm 2025 aerial photo and 0.4 m laser scan, with tapered masts, spars, furled sails, deckhouses, bulwarks, fenders, matte standing rigging and solid masts in `H2`) built by Gemini in `index.html`, with no measurable frame-time regression.
