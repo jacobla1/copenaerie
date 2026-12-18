@@ -417,16 +417,32 @@ const depthMat = new THREE.ShaderMaterial({ vertexShader:`void main(){ gl_Positi
 //   7 Amalienborg's palaces, 8 church, 10 tiled roof, 11 flat roof, 12 metal roof,
 //   13 landmark masonry, 14 landmark copper, 15 granite quay, 16 bridge, 17 roof or deck draped with the aerial photo,
 //   18 street lamp glow, 19 plain matte (chimneys, gutters, small street furniture), 20 raised ground draped with the photo,
-//   21 wet bronze (its occlusion in aWin.w), 22 rock; 14 with seed 7 is a cabin window, lit at night
+//   21 wet bronze (its occlusion in aWin.w), 22 rock, 23 iron railing (bars cut by the shader, in railing tiles only),
+//   24 a balcony's French doors, 25 plain matte lit as the walls are (cornices, balcony slabs, awnings, signs: 19 is
+//   lit to match the aerial photo, which shows walls too bright); 14 with seed 7 is a cabin window, lit at night
+// Iron railings (kind 23): bars 12 cm apart between a top and a bottom rail, a band of rings under the top rail, a post at
+// each end; vWin is (along, up, height, length). Once the bars are under a pixel a screen-door of about the same density
+// stands for them. Railings have meshes of their own (RAIL defined), so only they pay for discard
+const RAIL_GLSL = `float railIron(vec4 w){
+  float u = w.x, h = w.y, H = w.z, b = H - 0.24, fu = fwidth(u) + 1e-5;
+  float rails = max(max(step(H - 0.045, h), step(h, 0.035)), max(step(abs(h - b), 0.012), step(min(u, w.w - u), 0.03)));
+  float q = (fract(u/0.12) - 0.5)*0.12, r = length(vec2(q, h - (H - 0.135)));
+  float fine = step(b, h) > 0.5 ? step(abs(r - 0.045), 0.008) : step(abs(q), 0.009);
+  float d = fract(52.9829189*fract(dot(floor(gl_FragCoord.xy), vec2(0.06711056, 0.00583715))));
+  return mix(max(rails, fine), step(d, 0.42), smoothstep(0.008, 0.025, max(fu, fwidth(h))));
+}`;
 const cityVS = `attribute vec4 aWin; attribute vec4 aInfo; attribute vec3 aCol;
   varying vec3 vW; varying vec3 vN; varying vec3 vCol; varying vec4 vWin; varying vec4 vInfo;
   void main(){ vec4 wp=modelMatrix*vec4(position,1.0); vW=wp.xyz; vN=normal; vCol=aCol; vWin=aWin; vInfo=aInfo; gl_Position=projectionMatrix*viewMatrix*wp; }`;
 const cityMat = new THREE.ShaderMaterial({
   uniforms: U, extensions:{ derivatives:true },
   vertexShader: cityVS,
-  fragmentShader: COMMON + PHOTO + `varying vec3 vW; varying vec3 vN; varying vec3 vCol; varying vec4 vWin; varying vec4 vInfo;
+  fragmentShader: COMMON + PHOTO + RAIL_GLSL + `varying vec3 vW; varying vec3 vN; varying vec3 vCol; varying vec4 vWin; varying vec4 vInfo;
     float box(float f, float a, float b, float w){ return smoothstep(a-w, a+w, f) * (1.0 - smoothstep(b-w, b+w, f)); }
     void main(){
+      #ifdef RAIL
+      if (railIron(vWin) < 0.5) discard;
+      #endif
       vec3 n = normalize(vN);
       vec3 V = cameraPosition - vW; float dist = length(V); V /= dist;
       // floors carries the building's era too (floors + 64*era): 1 before 1850, 2 to 1900, 3 to 1940, 4 to 1965, 5 to 1990, 6 later
@@ -444,7 +460,26 @@ const cityMat = new THREE.ShaderMaterial({
       // buildings over by a few metres, so their roofs would otherwise wear the street beside them (capLean)
       vec3 pho = photo(vW.xz + (vWin.z < -0.5 ? vWin.xw : vec2(0.0))), fn = normalize(cross(dFdx(vW), dFdy(vW)) + vec3(0.0, 1e-7, 0.0));
       float fwH = fwidth(h), fwU = fwidth(vWin.x);
-      if (kind > 21.5){
+      if (kind > 24.5){
+        alb *= 0.9 + 0.2*vnoise(vec2(vW.x + vW.z, vW.y)*3.0);
+      } else if (kind > 23.5){
+        // a balcony's French doors, drawn on the wall over the window the shader put there: two glazed leaves with a
+        // panel at the foot and a bar across, in a painted frame, the opening's edge in shadow (vWin: across, up, width, height)
+        float W = vWin.z, Hd = vWin.w, du = vWin.x*W, dv = vWin.y*Hd, ew = fwidth(du) + 1e-4;
+        float edge = min(min(du, W - du), Hd - dv);
+        float fr = 1.0 - box(du, 0.07, W - 0.07, ew)*box(dv, 0.0, Hd - 0.07, ew);
+        float mid = 1.0 - smoothstep(0.025, 0.025 + ew, abs(du - W*0.5));
+        float leaf = fract(vWin.x*2.0)*W*0.5;
+        float bars = (1.0 - smoothstep(0.018, 0.018 + ew, abs(dv - Hd*0.62))) + (1.0 - smoothstep(0.018, 0.018 + ew, abs(leaf - W*0.25)))*step(Hd*0.62, dv);
+        float panel = step(dv, 0.62);
+        win = 1.0 - max(max(fr, mid), max(bars, panel));
+        alb *= 1.0 - 0.2*box(fract(vWin.x*2.0), 0.15, 0.85, 0.02)*box(dv, 0.08, 0.55, ew);   // the panels sit back
+        alb *= mix(0.35, 1.0, smoothstep(0.0, 0.035 + ew, edge));
+        gN = n; inAlb = vec3(0.07, 0.065, 0.06);
+        inEm = vec3(1.0, 0.62, 0.32)*(0.04 + 0.6*uNight*step(55.0, vInfo.z));   // vInfo.z: each door's own 0..99, lit at night above 55
+      } else if (kind > 22.5){
+        alb *= 0.85 + 0.3*vnoise(vec2(vW.x + vW.z, vW.y)*7.0);
+      } else if (kind > 21.5){
         alb *= 0.72 + 0.36*vnoise(vec2(vW.x + vW.y*0.7, vW.z - vW.y*0.6)*2.3) + 0.2*vnoise(vec2(vW.x - vW.y, vW.z + vW.y)*9.0);
       } else if (kind > 20.5){
         alb *= 0.7 + 0.35*vnoise(vec2((vW.x + vW.z)*5.0, vW.y*1.3)) + 0.25*vnoise(vec2((vW.x - vW.z)*13.0, vW.y*5.0));
@@ -510,8 +545,11 @@ const cityMat = new THREE.ShaderMaterial({
           b *= pS; fh = b.y - b.x; fy = (h - b.x)/fh; y0 = (b.z - b.x)/fh; y1 = (b.w - b.x)/fh; wy = fwH/fh;
           hw = !amal && (fl == 1.0 || fl == 4.0) ? 0.16 : amal ? 0.19 : 0.2;
         }
-        // one street door per wall run, to the stairs, between the shops too: older houses have tall double doors
-        bool isDoor = !palace && !church && kind < 2.5 && fl < 0.5 && nc > 1.5 && abs(ci - floor(hash12(vec2(seed*3.7, L))*nc)) < 0.5;
+        // one street door per wall run, to the stairs, between the shops too: older houses have tall double doors.
+        // Its column comes from whole numbers only, so the JavaScript's doorCol finds the same one and keeps awnings off it
+        // (mod by hand: x/nc can come out a hair under a whole number, which mod() would turn into nc)
+        float doorX = floor(seed + 0.5)*7.0 + floor(L*2.0), doorC = doorX - nc*floor((doorX + 0.5)/nc);
+        bool isDoor = !palace && !church && kind < 2.5 && fl < 0.5 && nc > 1.5 && abs(ci - doorC) < 0.5;
         bool oldDoor = kind < 1.5 && era < 3.5;
         // older blocks of four or more storeys: shopfronts on the ground floor, under a painted sign board; a shop
         // takes one or two windows, and each has its own colour (shopC), or no board
@@ -735,7 +773,7 @@ const cityMat = new THREE.ShaderMaterial({
       else if (kind > 19.5 && kind < 20.5) col = alb*(nightAmb(vec3(0.66,0.66,0.72)) + vec3(1.0,0.82,0.62)*0.42*sh*ndl/max(uSunDir.y,0.1)*dayK());
       else if (kind > 16.5 && kind < 19.5) col = alb*(nightAmb(vec3(0.66,0.66,0.72)) + vec3(1.0,0.82,0.62)*(0.36*ndl*sh/max(uSunDir.y+0.35,0.5))*dayK());
       // at night: floodlit landmarks, and the light of shops and lamps on the lower walls
-      if (kind > 12.5 && kind < 14.5 || kind > 20.5) col += alb*vec3(1.0,0.8,0.55)*uNight*(kind > 21.5 ? 0.3 : kind > 20.5 ? 0.5 : 0.7);
+      if (kind > 12.5 && kind < 14.5 || kind > 20.5 && kind < 22.5) col += alb*vec3(1.0,0.8,0.55)*uNight*(kind > 21.5 ? 0.3 : kind > 20.5 ? 0.5 : 0.7);
       if (kind > 13.5 && kind < 14.5 && seed > 6.5) col += vec3(1.0,0.66,0.36)*uNight*0.5;   // seed 7: a cabin window, its room lit
       if (kind < 4.5) col += alb*vec3(1.0,0.62,0.3)*uNight*0.3*(1.0 - smoothstep(0.0, 7.0, h));
       // the opening's inner sides: sunlit only where they turn to the sun, and half hidden from the sky
@@ -758,6 +796,9 @@ const cityMat = new THREE.ShaderMaterial({
     }`
 });
 const cityDepth = new THREE.ShaderMaterial({ vertexShader:`void main(){ gl_Position=projectionMatrix*viewMatrix*modelMatrix*vec4(position,1.0); }`, fragmentShader:FS_DEPTH, side:THREE.DoubleSide });
+const railDepth = new THREE.ShaderMaterial({ extensions:{ derivatives:true }, side:THREE.DoubleSide,
+  vertexShader:`attribute vec4 aWin; varying vec4 vWin; void main(){ vWin=aWin; gl_Position=projectionMatrix*viewMatrix*modelMatrix*vec4(position,1.0); }`,
+  fragmentShader:RAIL_GLSL + `varying vec4 vWin; void main(){ if (railIron(vWin) < 0.5) discard; gl_FragColor=vec4(1.0); }` });
 
 const groundMat = new THREE.ShaderMaterial({
   uniforms: Object.assign({ uMap:{value:null}, uAO:{value:null}, uB:{value:new THREE.Vector4()},
@@ -1349,8 +1390,9 @@ function photoTile(ix, iz){
   }
   return t;
 }
-function cityMatFor(ix, iz){
-  return new THREE.ShaderMaterial({ uniforms:Object.assign({}, U, photoTile(ix,iz).u), vertexShader:cityVS, fragmentShader:cityMat.fragmentShader, extensions:{ derivatives:true } });
+function cityMatFor(ix, iz, rail){
+  return new THREE.ShaderMaterial({ uniforms:Object.assign({}, U, photoTile(ix,iz).u), vertexShader:cityVS, fragmentShader:cityMat.fragmentShader, extensions:{ derivatives:true },
+    defines: rail ? { RAIL:'' } : {}, side: rail ? THREE.DoubleSide : THREE.FrontSide });
 }
 let photoClock=0, photoWant=new Set();
 function updatePhotos(dt){
@@ -1464,62 +1506,79 @@ function solidOut(ax, az, ux, uz, nx, nz, u0, u1, o0, o1, top){
   const P=(u,o)=>[ax+ux*u+nx*o, az+uz*u+nz*o], v=Math.round(top*10);
   rasterFill([[...P(u0,o0),...P(u1,o0),...P(u1,o1),...P(u0,o1)]], j=>{ if (v>H2[j]) H2[j]=v; });
 }
-// Shopfronts' awnings and hanging signs: a few of the shops on a wall have one (cs: the shader's window spacing)
+// The shader's street door column for a wall run Ls long (its own length, as the shader has it) cut into nc columns
+const doorCol=(seed, Ls, nc)=>(Math.round(seed*255)*7 + Math.floor(Math.fround(Ls)*2)) % nc;
+// Shopfronts' awnings and hanging signs: a few of the shops on a wall have one, never over the door. The columns are
+// the shader's (nc from the run's own length Ls), stretched to the straight line L the decorations are placed along
 const AWNING=[[150,40,36],[38,78,50],[30,44,80],[204,194,166],[58,58,60],[168,118,40],[120,30,52]];
-function shopDeco(ax, az, ux, uz, nx, nz, L, lo, fh, seed){
+function shopDeco(ax, az, ux, uz, nx, nz, L, lo, fh, seed, Ls){
   if (lo < fh*1.3) return;
-  const nc=Math.max(1, Math.floor((L-0.6)/3.1)), cs=L/nc, NT=nearTileFor(ax+ux*L/2, az+uz*L/2), F=(u,o,y)=>[ax+ux*u+nx*o, y, az+uz*u+nz*o];
+  const nc=Math.max(1, Math.floor((Ls-0.6)/3.1)), cs=L/nc, door=nc>1 ? doorCol(seed, Ls, nc) : -1, NT=nearTileFor(ax+ux*L/2, az+uz*L/2), F=(u,o,y)=>[ax+ux*u+nx*o, y, az+uz*u+nz*o];
   for (let ci=0; ci<nc; ci++){
     const h=hash(seed*13.7 + ci*1.93 + L*0.71);
+    if (ci===door) continue;
     if (h < 0.2){
       // a canvas awning over the window, sloping out from under the sign board, with a valance at its front edge
       const c=AWNING[Math.floor(hash(h*91.3)*AWNING.length)], u0=(ci+0.12)*cs-0.1, u1=(ci+0.88)*cs+0.1, y=GROUND+fh*0.75, o=1.15, dy=0.5;
-      quad(NT, [F(u0,0,y),F(u1,0,y),F(u1,o,y-dy),F(u0,o,y-dy)], [nx,1,nz], c, 19, 0);
-      quad(NT, [F(u1,0,y-0.02),F(u0,0,y-0.02),F(u0,o,y-dy-0.02),F(u1,o,y-dy-0.02)], [-nx,-1,-nz], shade(c,0.7), 19, 0);
-      quad(NT, [F(u0,o,y-dy),F(u1,o,y-dy),F(u1,o,y-dy-0.26),F(u0,o,y-dy-0.26)], [nx,0,nz], c, 19, 0);
-      quad(NT, [F(u1,o-0.02,y-dy),F(u0,o-0.02,y-dy),F(u0,o-0.02,y-dy-0.26),F(u1,o-0.02,y-dy-0.26)], [-nx,0,-nz], shade(c,0.6), 19, 0);
+      quad(NT, [F(u0,0,y),F(u1,0,y),F(u1,o,y-dy),F(u0,o,y-dy)], [nx,1,nz], c, 25, 0);
+      quad(NT, [F(u1,0,y-0.02),F(u0,0,y-0.02),F(u0,o,y-dy-0.02),F(u1,o,y-dy-0.02)], [-nx,-1,-nz], shade(c,0.7), 25, 0);
+      quad(NT, [F(u0,o,y-dy),F(u1,o,y-dy),F(u1,o,y-dy-0.26),F(u0,o,y-dy-0.26)], [nx,0,nz], c, 25, 0);
+      quad(NT, [F(u1,o-0.02,y-dy),F(u0,o-0.02,y-dy),F(u0,o-0.02,y-dy-0.26),F(u1,o-0.02,y-dy-0.26)], [-nx,0,-nz], shade(c,0.6), 25, 0);
       solidOut(ax, az, ux, uz, nx, nz, u0, u1, 0, o, y);
     } else if (h < 0.3 && ci < nc-1){
       // a sign hanging from a bracket between two windows, its board at right angles to the wall
       const u=(ci+1)*cs, y=GROUND+fh*0.8+0.1, c=AWNING[Math.floor(hash(h*57.1)*AWNING.length)], pale=[226,220,204];
-      quad(NT, [F(u,0,y+0.62),F(u,1.05,y+0.62),F(u,1.05,y+0.66),F(u,0,y+0.66)], [nx,1,nz], [30,30,32], 19, 0);
+      quad(NT, [F(u,0,y+0.62),F(u,1.05,y+0.62),F(u,1.05,y+0.66),F(u,0,y+0.66)], [nx,1,nz], [30,30,32], 25, 0);
       for (const sd of [-1,1]){
         const d=sd*0.035;
-        quad(NT, [F(u+d,0.25,y),F(u+d,0.95,y),F(u+d,0.95,y+0.58),F(u+d,0.25,y+0.58)], [ux*sd,0,uz*sd], c, 19, 0);
-        quad(NT, [F(u+d,0.33,y+0.1),F(u+d*1.2,0.87,y+0.1),F(u+d*1.2,0.87,y+0.48),F(u+d*1.2,0.33,y+0.48)], [ux*sd,0,uz*sd], pale, 19, 0);
+        quad(NT, [F(u+d,0.25,y),F(u+d,0.95,y),F(u+d,0.95,y+0.58),F(u+d,0.25,y+0.58)], [ux*sd,0,uz*sd], c, 25, 0);
+        quad(NT, [F(u+d,0.33,y+0.1),F(u+d*1.2,0.87,y+0.1),F(u+d*1.2,0.87,y+0.48),F(u+d*1.2,0.33,y+0.48)], [ux*sd,0,uz*sd], pale, 25, 0);
       }
       solidOut(ax, az, ux, uz, nx, nz, u-0.05, u+0.05, 0, 1.05, y+0.66);
     }
   }
 }
-// A stack of small balconies with dark iron railings at column uc, on the floors from 1 up to top (older blocks)
-function ironBalconies(ax, az, ux, uz, nx, nz, uc, w, fh, top, seed){
-  const NT=nearTileFor(ax+ux*uc, az+uz*uc), d=0.7, stone=[188,182,172], iron=[34,36,38];
-  const F=(u,o,y)=>[ax+ux*u+nx*o, y, az+uz*u+nz*o];
+// An upright panel of railing from P to Q (each [x,z]), y to yt, in a railing tile: the shader cuts its bars (kind 23)
+function railPanel(R, P, Q, y, yt, nx, nz, c){
+  const l=Math.hypot(Q[0]-P[0], Q[1]-P[1]), H=yt-y, v=(p,u,hh)=>R.vert(p[0],y+hh,p[1], nx,0,nz, c, u,hh,H,l, 23,0,0);
+  const a=v(P,0,0), b=v(Q,l,0), e=v(Q,l,H), f=v(P,0,H);
+  R.tri(a,b,e); R.tri(a,e,f);
+}
+// A stack of small balconies with iron railings at column uc (cs the column spacing), on the floors from 1 up to top
+// (older blocks), each with French doors behind it where the shader has a window; era 2 or 3 gives the window's size
+function ironBalconies(ax, az, ux, uz, nx, nz, uc, cs, fh, top, seed, era, out){
+  const ob=out ? out(uc-cs*0.5, uc+cs*0.5) : 0; ax+=nx*ob; az+=nz*ob;   // set out to the wall itself
+  const NT=nearTileFor(ax+ux*uc, az+uz*uc), RT=railTileFor(ax+ux*uc, az+uz*uc), d=0.7, w=cs*0.36, stone=[188,182,172], iron=[34,36,38], paint=[228,226,220];
+  const F=(u,o,y)=>[ax+ux*u+nx*o, y, az+uz*u+nz*o], G=(u,o)=>[ax+ux*u+nx*o, az+uz*u+nz*o];
+  const dw=(era===2 ? 0.2 : 0.21)*cs + 0.05, dt=(era===2 ? 0.84 : 0.82)*fh + 0.04;
   for (let fl=1; fl<=top; fl++){
-    // the slab's front, top and underside; the railing has no inner face, so from above it reads as open ironwork
+    // the slab's front, top and underside, and the railing, seen from both sides
     const y=GROUND+fl*fh+0.05, a=uc-w+0.04, b=uc+w-0.04, o=d-0.04, yt=y+0.95, u0=uc-w, u1=uc+w;
-    quad(NT, [F(u0,d,y-0.16),F(u1,d,y-0.16),F(u1,d,y),F(u0,d,y)], [nx,0,nz], stone, 19, 0);
-    quad(NT, [F(u0,0,y),F(u1,0,y),F(u1,d,y),F(u0,d,y)], [0,1,0], stone, 19, 0);
-    quad(NT, [F(u0,0,y-0.16),F(u1,0,y-0.16),F(u1,d,y-0.16),F(u0,d,y-0.16)], [0,-1,0], shade(stone,0.6), 19, 0);
-    quad(NT, [F(a,o,y),F(b,o,y),F(b,o,yt),F(a,o,yt)], [nx,0,nz], iron, 19, 0);
-    quad(NT, [F(a,0,y),F(a,o,y),F(a,o,yt),F(a,0,yt)], [-ux,0,-uz], iron, 19, 0);
-    quad(NT, [F(b,o,y),F(b,0,y),F(b,0,yt),F(b,o,yt)], [ux,0,uz], iron, 19, 0);
+    quad(NT, [F(u0,d,y-0.16),F(u1,d,y-0.16),F(u1,d,y),F(u0,d,y)], [nx,0,nz], stone, 25, 0);
+    quad(NT, [F(u0,0,y),F(u1,0,y),F(u1,d,y),F(u0,d,y)], [0,1,0], stone, 25, 0);
+    quad(NT, [F(u0,0,y-0.16),F(u1,0,y-0.16),F(u1,d,y-0.16),F(u0,d,y-0.16)], [0,-1,0], shade(stone,0.6), 25, 0);
+    railPanel(RT, G(a,o), G(b,o), y, yt, nx, nz, iron);
+    railPanel(RT, G(a,0), G(a,o), y, yt, -ux, -uz, iron);
+    railPanel(RT, G(b,o), G(b,0), y, yt, ux, uz, iron);
+    // the doors, just off the wall: kind 24 with vWin (across, up, width, height)
+    const yd=GROUND+fl*fh+0.05, H=GROUND+fl*fh+dt-yd, W=2*dw, r=Math.floor(hash(seed*31.7+uc*0.37+fl*5.1)*100), dv=(u,o,hh)=>NT.vert(...F(u,0.015,yd+hh), nx,0,nz, paint, (u-uc+dw)/W,hh/H,W,H, 24,seed,r);
+    const v0=dv(uc-dw,0,0), v1=dv(uc+dw,0,0), v2=dv(uc+dw,0,H), v3=dv(uc-dw,0,H);
+    NT.tri(v0,v2,v1); NT.tri(v0,v3,v2);
   }
   if (top>=1) solidOut(ax, az, ux, uz, nx, nz, uc-w, uc+w, 0, d, GROUND+top*fh+1.0);
 }
 function decoFor(kind, year, floors, fh, wc, cx, cz, seed){
   const d=decoMain(kind, year, floors, fh, wc, cx, cz, seed);
   if (!(kind===1 && floors>=4)) return d;   // the shader gives these shopfronts
-  return (T, ax, az, ux, uz, nx, nz, L, lo, wc) => { shopDeco(ax, az, ux, uz, nx, nz, L, lo, fh, seed); if (d) d(T, ax, az, ux, uz, nx, nz, L, lo, wc); };
+  return (T, ax, az, ux, uz, nx, nz, L, lo, wc, Ls, out) => { shopDeco(ax, az, ux, uz, nx, nz, L, lo, fh, seed, Ls); if (d) d(T, ax, az, ux, uz, nx, nz, L, lo, wc, Ls, out); };
 }
 function decoMain(kind, year, floors, fh, wc, cx, cz, seed){
   // older blocks of four storeys or more: iron balconies on some, in one stack (two on long fronts)
-  const iron = kind===1 && year>=1850 && year<1940 && floors>=4 && hash(seed*5.1)<0.6;
-  const balc = (ax, az, ux, uz, nx, nz, L, lo, nc, cs, skip) => {
+  const iron = kind===1 && year>=1850 && year<1940 && floors>=4 && hash(seed*5.1)<0.6, era = year<1900 ? 2 : 3;
+  const balc = (ax, az, ux, uz, nx, nz, L, lo, nc, cs, skip, out) => {
     const top=Math.min(4, floors-2, Math.floor((lo-0.5)/fh)-1); if (top<1 || L<8) return;
     const cols = L>24 ? [Math.floor(nc*0.25), nc-1-Math.floor(nc*0.25)] : [Math.floor(nc/2)];
-    for (const ci of cols) if (!skip.includes(ci)) ironBalconies(ax, az, ux, uz, nx, nz, (ci+0.5)*cs, cs*0.36, fh, top, seed);
+    for (const ci of cols) if (!skip.includes(ci)) ironBalconies(ax, az, ux, uz, nx, nz, (ci+0.5)*cs, cs, fh, top, seed, era, out);
   };
   const nyU=(cx-226)*0.9117+(cz+87)*0.411, nyV=-(cx-226)*0.411+(cz+87)*0.9117;
   if (nyU>60 && nyU<400 && nyV>-30 && nyV<48 && floors<=5) return (T, ax, az, ux, uz, nx, nz, L, lo, wc) => {
@@ -1537,12 +1596,12 @@ function decoMain(kind, year, floors, fh, wc, cx, cz, seed){
     quad(T, [[A[0],y0+hw,A[1]],[Ab[0],y0+hw,Ab[1]],[Tb[0],yt,Tb[1]],[top[0],yt,top[1]]], [-ux,1,-uz], roof, 19, 0);
     quad(T, [[top[0],yt,top[1]],[Tb[0],yt,Tb[1]],[Bb[0],y0+hw,Bb[1]],[B[0],y0+hw,B[1]]], [ux,1,uz], roof, 19, 0);
   };
-  if (kind===1 && year>=1885 && year<=1935 && floors>=4) return (T, ax, az, ux, uz, nx, nz, L, lo, wc) => {
+  if (kind===1 && year>=1885 && year<=1935 && floors>=4) return (T, ax, az, ux, uz, nx, nz, L, lo, wc, Ls, out) => {
     if (L<10) return;
-    const nc=Math.max(1, Math.floor((L-0.6)/3.1)), cs=L/nc, top=Math.min(lo, floors*fh)-0.25;
+    const nc=Math.max(1, Math.floor((Ls-0.6)/3.1)), cs=L/nc, top=Math.min(lo, floors*fh)-0.25;
     if (top<fh*3) return;
     const cols = L>26 ? [Math.floor(nc*0.25), Math.floor(nc*0.75)] : [Math.floor(nc/2)];
-    if (iron && L>26) ironBalconies(ax, az, ux, uz, nx, nz, (Math.floor(nc/2)+0.5)*cs, cs*0.36, fh, Math.min(4, floors-2, Math.floor((lo-0.5)/fh)-1), seed);
+    if (iron && L>26) ironBalconies(ax, az, ux, uz, nx, nz, (Math.floor(nc/2)+0.5)*cs, cs, fh, Math.min(4, floors-2, Math.floor((lo-0.5)/fh)-1), seed, era, out);
     for (const ci of cols){
       const uc=(ci+0.5)*cs, w=cs*0.46;
       prism(T, ax, az, ux, uz, nx, nz, uc-w, uc+w, 0.75, GROUND+fh, GROUND+top, wc, 1, seed, fh, floors);
@@ -1551,12 +1610,12 @@ function decoMain(kind, year, floors, fh, wc, cx, cz, seed){
       quad(T, r.map(p=>[p[0], GROUND+fh, p[1]]), [0,-1,0], shade(wc,0.55), 19, 0);
     }
   };
-  if (iron) return (T, ax, az, ux, uz, nx, nz, L, lo) => {
-    const nc=Math.max(1, Math.floor((L-0.6)/3.1)); balc(ax, az, ux, uz, nx, nz, L, lo, nc, L/nc, []);
+  if (iron) return (T, ax, az, ux, uz, nx, nz, L, lo, wc, Ls, out) => {
+    const nc=Math.max(1, Math.floor((Ls-0.6)/3.1)); balc(ax, az, ux, uz, nx, nz, L, lo, nc, L/nc, [], out);
   };
-  if (kind===2 && year>=1930 && floors>=3) return (T, ax, az, ux, uz, nx, nz, L, lo) => {
+  if (kind===2 && year>=1930 && floors>=3) return (T, ax, az, ux, uz, nx, nz, L, lo, wc, Ls) => {
     if (L<8) return;
-    const nc=Math.max(1, Math.floor((L-0.6)/2.3)), cs=L/nc, NT=nearTileFor(ax+ux*L/2, az+uz*L/2), rail=hash(seed*7.3)<0.5 ? [40,44,48] : [150,160,166];
+    const nc=Math.max(1, Math.floor((Ls-0.6)/2.3)), cs=L/nc, NT=nearTileFor(ax+ux*L/2, az+uz*L/2), rail=hash(seed*7.3)<0.5 ? [40,44,48] : [150,160,166];
     const top=Math.min(floors-1, Math.floor(lo/fh)-1, 12);
     for (let ci=1; ci<nc; ci+=3) for (let fl=1; fl<=top; fl++){
       const uc=(ci+0.5)*cs, w=cs*0.55, y=GROUND+fl*fh;
@@ -1579,6 +1638,8 @@ function shared(x, z, nx, nz){
   return false;
 }
 // eave > 0: a pitched roof, so the roof runs on that far past the wall and ends in a dark gutter
+// a cornice's colour: rendered stone paler than the wall; on brick mostly the brick itself, a little lighter
+const cornCol=wc=>{ const t=wc[0]>wc[1]*1.15 ? 0.15 : 0.3; return wc.map(v=>Math.round(v*(1-t)+215*t)); };
 function wallsTop(T, P, s, n, c, kind, seed, fh, floors, FC, fo, eave, deco, sat=1, corn=0){
   const X=k=>P[(s+k%n)*3]/10, Z=k=>P[(s+k%n)*3+1]/10, Hh=k=>P[(s+k%n)*3+2]/10, c0=c;
   const ang=k=>Math.atan2(Z(k+1)-Z(k), X(k+1)-X(k));
@@ -1617,14 +1678,14 @@ function wallsTop(T, P, s, n, c, kind, seed, fh, floors, FC, fo, eave, deco, sat
           const ax=X(k0+j0), az=Z(k0+j0), bx=X(k0+j1), bz=Z(k0+j1), L=Math.hypot(bx-ax,bz-az);
           if (L < 3 || lo < 5 || shared((ax+bx)/2, (az+bz)/2, nx, nz)) return;
           const e0=j0===0 ? corn : 0, e1=j1===m ? corn : 0, fm = FC ? FC[fo + (k0+j0)%n] : 0, wc = fm ? vivid(facadeRGB(fm, [0,0,0]), sat) : c0;
-          const A=[ax-ux*e0, az-uz*e0], B=[bx+ux*e1, bz+uz*e1], pc=wc.map(v=>Math.round(v*0.7+215*0.3)), dk=pc.map(v=>Math.round(v*0.5));
+          const A=[ax-ux*e0, az-uz*e0], B=[bx+ux*e1, bz+uz*e1], pc=cornCol(wc), dk=pc.map(v=>Math.round(v*0.5));
           const F=(p,o,y)=>[p[0]+nx*o, GROUND+y, p[1]+nz*o], y=lo-(eave>0 ? 0.32 : 0.05);
           // the fascia, the crown and the crown's underside; its top shows only where no eave hangs over it
           const k=corn*0.45;
-          quad(T, [F(A,k,y-0.62),F(B,k,y-0.62),F(B,k,y-0.36),F(A,k,y-0.36)], [nx,0,nz], pc, 19, 0);
-          quad(T, [F(A,corn,y-0.36),F(B,corn,y-0.36),F(B,corn,y),F(A,corn,y)], [nx,0,nz], pc, 19, 0);
-          quad(T, [F(A,k,y-0.36),F(B,k,y-0.36),F(B,corn,y-0.36),F(A,corn,y-0.36)], [0,-1,0], dk, 19, 0);
-          if (!(eave>0)) quad(T, [F(A,corn,y),F(B,corn,y),F(B,0,y),F(A,0,y)], [0,1,0], pc, 19, 0);
+          quad(T, [F(A,k,y-0.62),F(B,k,y-0.62),F(B,k,y-0.36),F(A,k,y-0.36)], [nx,0,nz], pc, 25, 0);
+          quad(T, [F(A,corn,y-0.36),F(B,corn,y-0.36),F(B,corn,y),F(A,corn,y)], [nx,0,nz], pc, 25, 0);
+          quad(T, [F(A,k,y-0.36),F(B,k,y-0.36),F(B,corn,y-0.36),F(A,corn,y-0.36)], [0,-1,0], dk, 25, 0);
+          if (!(eave>0)) quad(T, [F(A,corn,y),F(B,corn,y),F(B,0,y),F(A,0,y)], [0,1,0], pc, 25, 0);
           solidOut(ax, az, ux, uz, nx, nz, -e0, L+e1, 0, corn, GROUND+y);
         };
         let j0=-1, lo=0, ref=0;
@@ -1644,7 +1705,11 @@ function wallsTop(T, P, s, n, c, kind, seed, fh, floors, FC, fo, eave, deco, sat
         let lo=Infinity; for (let j=0;j<=m;j++) lo=Math.min(lo, Hh(k0+j));
         const ux=(bx-ax)/L, uz=(bz-az)/L, nx=uz, nz=-ux;
         const fm = FC ? FC[fo + (k0+(m>>1))%n] : 0;  // the wall's own photo colour, so additions match it
-        if (!shared((ax+bx)/2, (az+bz)/2, nx, nz)) deco(T, ax, az, ux, uz, nx, nz, L, lo, fm ? vivid(facadeRGB(fm, [0,0,0]), sat) : c0);
+        // how far the wall itself stands out from the straight line, most between u0 and u1 (it can bow by decimetres)
+        const pu=[], po=[]; for (let j=0;j<=m;j++){ const dx=X(k0+j)-ax, dz=Z(k0+j)-az; pu.push(dx*ux+dz*uz); po.push(dx*nx+dz*nz); }
+        const out=(u0, u1)=>{ let o=-Infinity; for (let j=0;j<m;j++){ const a=pu[j], b=pu[j+1]; if (b<u0 || a>u1) continue;
+          const at=u=>po[j]+(po[j+1]-po[j])*clamp((u-a)/Math.max(b-a,1e-6),0,1); o=Math.max(o, at(Math.max(u0,a)), at(Math.min(u1,b))); } return o>-Infinity ? o : 0; };
+        if (!shared((ax+bx)/2, (az+bz)/2, nx, nz)) deco(T, ax, az, ux, uz, nx, nz, L, lo, fm ? vivid(facadeRGB(fm, [0,0,0]), sat) : c0, len, out);
       }
     }
     k0+=m; done+=m;
@@ -1688,6 +1753,8 @@ function tileFor(x,z){ const k=tileKey(x,z); let t=tiles.get(k); if (!t){ t=new 
 // drawn within a few hundred metres of the camera: far off it is smaller than a pixel.
 const ntiles = new Map(), NEAR = [];
 function nearTileFor(x,z){ const k=tileKey(x,z); let t=ntiles.get(k); if (!t){ t=new Tile(); ntiles.set(k,t); } return t; }
+// near geometry drawn with holes cut in it (railings): its own tiles, keyed 'x,z,r'
+function railTileFor(x,z){ const k=tileKey(x,z)+',r'; let t=ntiles.get(k); if (!t){ t=new Tile(); ntiles.set(k,t); } return t; }
 function decodeRings(a, i){
   const nr=a[i++], rings=[];
   for (let k=0;k<nr;k++){ const n=a[i++], r=new Float32Array(n*2); let x=0,z=0; for (let j=0;j<n;j++){ x+=a[i++]; z+=a[i++]; r[j*2]=x/10; r[j*2+1]=z/10; } rings.push(r); }
@@ -1953,10 +2020,10 @@ async function generate(){
   tiles.clear(); // drop the growable build buffers
   for (const [k,T] of ntiles){
     if (!T.n) continue;
-    const g=T.mesh(), [tx,tz]=k.split(',').map(Number);
-    const m=new THREE.Mesh(g, cityMatFor(tx,tz)), sm=new THREE.Mesh(g, cityDepth);
+    const g=T.mesh(), [tx,tz,r]=k.split(','), rail=r==='r';
+    const m=new THREE.Mesh(g, cityMatFor(+tx,+tz,rail)), sm=new THREE.Mesh(g, rail ? railDepth : cityDepth);
     m.visible=sm.visible=false; scene.add(m); shadowScene.add(sm);
-    NEAR.push({ m, sm, cx:bounds[0]+(tx+0.5)*TILE, cz:bounds[1]+(tz+0.5)*TILE });
+    NEAR.push({ m, sm, cx:bounds[0]+(+tx+0.5)*TILE, cz:bounds[1]+(+tz+0.5)*TILE });
     for (const name in g.attributes) g.attributes[name].onUpload(function(){ this.array = null; });
     g.index.onUpload(function(){ this.array = null; });
   }
