@@ -87,7 +87,12 @@ VIEWS = {
     'trees_chestnut': ([-925, 14, -1295], [-1000, 6, -1380], 55),  # horse chestnuts
     'trees_cherry': ([-760, 12, 545], [-820, 4, 505], 55),        # cherries
     'roofs': ([-300, 55, 150], [-420, 15, 60], 45),
-    'facade': ([350, 9, -45], [365, 8, -75], 50),
+    'facade': ([350, 9, -45], [365, 8, -75], 50),                  # 1700s: six-pane windows and corner stones
+    'facade_1860s': ([-1554, 8, 1211], [-1545, 10, 1201], 50),     # pediments, hoods, string courses at every floor
+    'facade_shops': ([995, 6, 1470], [1000, 9, 1491], 50),         # shop signs, awnings, doors and a downpipe
+    'facade_cornice': ([995, 14, 1465], [995, 18, 1491], 55),      # a cornice in two steps under the eave
+    'facade_balcony': ([-1548, 4, 1178], [-1545, 12, 1201], 60),   # iron balconies from below
+    'facade_blank': ([-110, 14, -950], [-153, 12, -994], 60),      # walls that were blank above BBR's storeys
 }
 TIMED = ['nyhavn', 'harbour', 'high', 'down', 'nytorv', 'cars', 'cars_low', 'park', 'roofs']
 
