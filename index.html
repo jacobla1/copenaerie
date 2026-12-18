@@ -416,7 +416,7 @@ const depthMat = new THREE.ShaderMaterial({ vertexShader:`void main(){ gl_Positi
 //   7 Amalienborg's palaces, 8 church, 10 tiled roof, 11 flat roof, 12 metal roof,
 //   13 landmark masonry, 14 landmark copper, 15 granite quay, 16 bridge, 17 roof or deck draped with the aerial photo,
 //   18 street lamp glow, 19 plain matte (chimneys, gutters, small street furniture), 20 raised ground draped with the photo,
-//   21 wet bronze (its occlusion in aWin.w), 22 rock
+//   21 wet bronze (its occlusion in aWin.w), 22 rock; 14 with seed 7 is a cabin window, lit at night
 const cityVS = `attribute vec4 aWin; attribute vec4 aInfo; attribute vec3 aCol;
   varying vec3 vW; varying vec3 vN; varying vec3 vCol; varying vec4 vWin; varying vec4 vInfo;
   void main(){ vec4 wp=modelMatrix*vec4(position,1.0); vW=wp.xyz; vN=normal; vCol=aCol; vWin=aWin; vInfo=aInfo; gl_Position=projectionMatrix*viewMatrix*wp; }`;
@@ -669,6 +669,7 @@ const cityMat = new THREE.ShaderMaterial({
       else if (kind > 16.5 && kind < 19.5) col = alb*(nightAmb(vec3(0.66,0.66,0.72)) + vec3(1.0,0.82,0.62)*(0.36*ndl*sh/max(uSunDir.y+0.35,0.5))*dayK());
       // at night: floodlit landmarks, and the light of shops and lamps on the lower walls
       if (kind > 12.5 && kind < 14.5 || kind > 20.5) col += alb*vec3(1.0,0.8,0.55)*uNight*(kind > 21.5 ? 0.3 : kind > 20.5 ? 0.5 : 0.7);
+      if (kind > 13.5 && kind < 14.5 && seed > 6.5) col += vec3(1.0,0.66,0.36)*uNight*0.5;   // seed 7: a cabin window, its room lit
       if (kind < 4.5) col += alb*vec3(1.0,0.62,0.3)*uNight*0.3*(1.0 - smoothstep(0.0, 7.0, h));
       // the opening's inner sides: sunlit only where they turn to the sun, and half hidden from the sky
       col = mix(col, alb*(uSunCol*max(dot(revN, uSunDir), 0.0)*sh*0.8 + ambL*0.5), rev);
@@ -1498,6 +1499,8 @@ function deckWidth(b, s){
 async function generate(){
   setLoad('Fetching the city', 0.05);
   const roofsP = loadRoofs(), facadesP = loadFacades(), gefionP = loadSculpt('data/gefion.bin.gz'), c5P = loadSculpt('data/christian5.bin.gz');
+  // Traffic is scenery: without its routes the city still loads, only quieter.
+  const routesP = fetch('data/traffic.json').then(r=>{ if(!r.ok) throw new Error(r.status); return r.json(); }).catch(e=>{ console.warn('no moving traffic:', e.message); return null; });
   const res = await fetch('data/city.json');
   if (!res.ok) throw new Error('city data '+res.status);
   city = await res.json();
@@ -1531,6 +1534,7 @@ async function generate(){
     // facade kind and colour from BBR wall material and construction year
     let kind = 1, pal;
     if (wall===96 || Math.hypot(cx-NYT.lift.x, cz-NYT.lift.z)<1.5){ nextRoof(RF); nextFacade(FD); continue; }  // under a hand-built landmark
+    if (boat){ const hb=HOUSEBOATS.find(b=>Math.hypot(b.x-cx, b.z-cz)<6); if (hb){ hb.ring=outer; nextRoof(RF); nextFacade(FD); continue; } }
     if (wall===97){ kind = 13; pal = [colW]; }                 // a landmark's plain stone body
     else if (wall===95){ kind = 5; pal = [colW]; }             // Christiansborg's palace: its own rows of windows
     else if (wall===93){ kind = 7; pal = [colW]; }             // Amalienborg's palaces
@@ -1622,6 +1626,7 @@ async function generate(){
   buildLamps();
   buildChimneys();
   setLoad('Kerbs, cars and bikes', 0.62); await tick();
+  ROUTES=decodeRoutes(await routesP);
   buildStreets();
 
   setLoad('Quays and bridges', 0.64); await tick();
@@ -1656,6 +1661,8 @@ async function generate(){
   }
   for (const b of spans) buildDeck(b);
   buildBoats();
+  buildHouseboats();
+  planTraffic();   // its signal poles go into the tiles
   for (const [k,T] of tiles){
     if (!T.n) continue;
     const g=T.mesh();
@@ -1690,7 +1697,7 @@ async function generate(){
   buildTrees();
 
   buildMovers();
-  await buildTraffic();
+  buildTraffic();
   setLoad('Gathering cloud', 0.88); await tick();
   buildSky();
 
@@ -2026,6 +2033,7 @@ function buildStreets(){
       for(let i=0;i<list.length;i+=3){
         const x=list[i]/10,z=list[i+1]/10,a=list[i+2]/1000,ca=Math.cos(a),sa=Math.sin(a);
         if(NYT.inPit(x,z)) continue;   // nothing parked over a metro stairwell
+        if(!bike && inTrafficLane(x,z,ca,sa)) continue;   // some parking areas reach over the carriageway
         const r=hash(bike?x*1.13+z*.77:x*.71+z*1.37), f=hash(r*9.1);
         const type=bike?(f<.07?5:4):f<.57?0:f<.89?1:f<.976?2:3;
         const palette=bike?frames:CAR_COLS, col=type===3?[31,36,43]:palette[Math.floor(r*palette.length)];
@@ -2231,34 +2239,350 @@ function roadHeight(x,z,bridges){
   }
   return GROUND;
 }
-async function buildTraffic(){
-  // Traffic is scenery: without its routes the city still loads, only quieter.
-  let routes;
-  try { const res=await fetch('data/traffic.json'); if(!res.ok) throw new Error(res.status); routes=await res.json(); }
-  catch(e){ console.warn('no moving traffic:', e.message); return; }
-  const lanes=[];
-  for(const r of routes){
-    let x=0,z=0,length=0;
-    const points=[];
-    for(let i=1;i<r.length;i+=2){
-      const dx=r[i]/10,dz=r[i+1]/10;
-      x+=dx; z+=dz;
-      if(i>1) length+=Math.hypot(dx,dz);
-      points.push({x,z,s:length});
-    }
-    const bridges=SPANS.filter(b=>points.some(p=>Math.hypot(p.x-b.cx,p.z-b.cz)<b.pb-b.pa+25));
-    const seed=hash(x*.73+z*.43), speed=8+2*r[0]+2*seed, gap=62+24*hash(z);
-    const X=points.map(p=>p.x), Z=points.map(p=>p.z);
-    lanes.push({points,length,bridges,speed,gap,phase:seed*gap,seed,
-      x0:Math.min(...X)-450,x1:Math.max(...X)+450,z0:Math.min(...Z)-450,z1:Math.max(...Z)+450});
+// Traffic routes from tools/traffic.mjs: a rank, then decimetre steps along the lane. Null without the file.
+let ROUTES=null, ROUTE_GRID=null;
+function decodeRoutes(routes){
+  if(!routes) return null;
+  const lanes=routes.map(r=>{ let x=0,z=0; const points=[]; for(let k=1;k<r.length;k+=2){ x+=r[k]/10; z+=r[k+1]/10; points.push({x,z,s:0}); } return {rank:r[0],points,length:0}; });
+  const grid=()=>{ const G=new Map(); lanes.forEach((l,i)=>{ const P=l.points; let s=0;
+    for(let k=0;k<P.length;k++){ if(k) s+=Math.hypot(P[k].x-P[k-1].x, P[k].z-P[k-1].z); P[k].s=s; }
+    l.length=s;
+    for(let k=1;k<P.length;k++){ const a=P[k-1],b=P[k];
+      for(let gx=Math.floor(Math.min(a.x,b.x)/10)-1;gx<=Math.floor(Math.max(a.x,b.x)/10)+1;gx++)
+        for(let gz=Math.floor(Math.min(a.z,b.z)/10)-1;gz<=Math.floor(Math.max(a.z,b.z)/10)+1;gz++){ const key=gx*8192+gz; if(!G.has(key)) G.set(key,[]); G.get(key).push([i,k]); } } }); return G; };
+  // The two directions of a street can come out closer than two cars are wide where the street bends: push them
+  // to 2.8 m apart, centre to centre.
+  for(let pass=0;pass<3;pass++){
+    const G=grid(), moves=[];
+    lanes.forEach((l,i)=>l.points.forEach((p,k)=>{
+      const P=l.points, q0=P[Math.max(0,k-1)], q1=P[Math.min(P.length-1,k+1)], hl=Math.hypot(q1.x-q0.x,q1.z-q0.z)||1, hx=(q1.x-q0.x)/hl, hz=(q1.z-q0.z)/hl;
+      let mx=0, mz=0;
+      for(const [j,m] of G.get(Math.floor(p.x/10)*8192+Math.floor(p.z/10))||[]){
+        if(j===i) continue;
+        const a=lanes[j].points[m-1], b=lanes[j].points[m], L=Math.hypot(b.x-a.x,b.z-a.z)||1, ux=(b.x-a.x)/L, uz=(b.z-a.z)/L;
+        if(ux*hx+uz*hz>-.9) continue;
+        const t=clamp((p.x-a.x)*ux+(p.z-a.z)*uz, 0, L), dx=p.x-a.x-ux*t, dz=p.z-a.z-uz*t, d=Math.hypot(dx,dz);
+        if(d<2.8 && d>1e-3){ mx+=dx/d*(2.8-d)/2; mz+=dz/d*(2.8-d)/2; }
+      }
+      if(mx || mz) moves.push([p,mx,mz]);
+    }));
+    // but not so far that a car's side would reach over a kerb
+    for(const [p,mx,mz] of moves){ const k=kerbDist(p.x+mx,p.z+mz); if(k<1 && k<kerbDist(p.x,p.z)) continue; p.x+=mx; p.z+=mz; }
   }
-  movers.traffic={lanes,batches:[0,1,2,3].map(i=>roadBatch(parkedCar(i),256,true)).concat(roadBatch(cityBus(),64,true))};
+  ROUTE_GRID=grid();
+  return lanes;
+}
+// The kerb lines from the map, in 8 m cells: how far to the nearest, and how far along a ray to the first
+let KERBS=null;
+const kk=(x,z)=>Math.floor(x/8)*8192+Math.floor(z/8);
+function kerbCells(){
+  if(KERBS) return KERBS; KERBS=new Map();
+  if(city.kerb) for(const l of decodeList(city.kerb)){ const p=l[0];
+    for(let i=0;i+3<p.length;i+=2){ const g=[p[i],p[i+1],p[i+2],p[i+3]];
+      for(let x=Math.min(g[0],g[2]);x<=Math.max(g[0],g[2])+8;x+=8) for(let z=Math.min(g[1],g[3]);z<=Math.max(g[1],g[3])+8;z+=8){ const k=kk(x,z); if(!KERBS.has(k)) KERBS.set(k,[]); KERBS.get(k).push(g); } } }
+  return KERBS;
+}
+function kerbDist(x,z){ let best=Infinity; const KG=kerbCells();
+  for(let dx=-1;dx<=1;dx++) for(let dz=-1;dz<=1;dz++) for(const g of KG.get(kk(x+dx*8,z+dz*8))||[]){
+    const ex=g[2]-g[0], ez=g[3]-g[1], t=clamp(((x-g[0])*ex+(z-g[1])*ez)/(ex*ex+ez*ez||1),0,1); best=Math.min(best, Math.hypot(g[0]+ex*t-x, g[1]+ez*t-z)); }
+  return best; }
+function kerbAlong(x,z,rx,rz,far){ let best=Infinity; const KG=kerbCells();
+  for(let t=0;t<=far;t+=4) for(const g of KG.get(kk(x+rx*t,z+rz*t))||[]){
+    const ex=g[2]-g[0], ez=g[3]-g[1], den=rx*ez-rz*ex; if(Math.abs(den)<1e-6) continue;
+    const a=((g[0]-x)*ez-(g[1]-z)*ex)/den, b=((g[0]-x)*rz-(g[1]-z)*rx)/den;
+    if(a>.5 && a<far && b>=0 && b<=1) best=Math.min(best,a); }
+  return best; }
+// Would a parked car at (x,z) facing (ca,sa) reach into the strip a moving car drives along?
+function inTrafficLane(x,z,ca,sa){
+  if(!ROUTES) return false;
+  for(const [i,k] of ROUTE_GRID.get(Math.floor(x/10)*8192+Math.floor(z/10))||[]){
+    const a=ROUTES[i].points[k-1], b=ROUTES[i].points[k], L=b.s-a.s||1, ux=(b.x-a.x)/L, uz=(b.z-a.z)/L;
+    const along=(x-a.x)*ux+(z-a.z)*uz, cu=ca*ux+sa*uz, cv=ca*uz-sa*ux;
+    const reach=Math.abs(2.25*cu)+Math.abs(.9*cv), side=Math.abs(2.25*cv)+Math.abs(.9*cu);
+    if(along>-reach && along<L+reach && Math.abs((z-a.z)*ux-(x-a.x)*uz)<side+1) return true;
+  }
+  return false;
+}
+// Wherever two routes come within a car's width of each other (crossing or merging) there is a junction with
+// traffic lights: routes that meet there get different phases, and each stops 6 m before the first place it meets
+// another while its light isn't green.
+const SIG_LOST=5, SIG_SAT=.42;   // each phase ends with 2.5 s amber and 2.5 s all red; a queue drains about a car every 2.4 s
+function findJunctions(lanes){
+  const S=lanes.map(l=>{ const o=[]; for(let s=0;s<l.length;s+=1){ lanePoint2(l,s,_jp); o.push([_jp[0],_jp[1],_jp[2],_jp[3]]); } return o; });
+  const G=new Map();
+  S.forEach((o,i)=>o.forEach((p,k)=>{ const key=Math.floor(p[0]/4)*8192+Math.floor(p[1]/4); if(!G.has(key)) G.set(key,[]); G.get(key).push([i,k]); }));
+  const near=new Map();
+  S.forEach((o,i)=>o.forEach((p,k)=>{ const gx=Math.floor(p[0]/4), gz=Math.floor(p[1]/4);
+    for(let dx=-1;dx<=1;dx++) for(let dz=-1;dz<=1;dz++) for(const [j,m] of G.get((gx+dx)*8192+gz+dz)||[]){
+      if(j<=i) continue; const q=S[j][m];
+      // cars at an angle reach further sideways; opposite directions side by side are fine
+      const dot=p[2]*q[2]+p[3]*q[3];
+      if(dot<-.9 || Math.hypot(q[0]-p[0],q[1]-p[1])>Math.min(4.5, 2.1+3*Math.sqrt(Math.max(0,1-dot*dot)))) continue;
+      const key=i*4096+j; if(!near.has(key)) near.set(key,[]); near.get(key).push([k,m,p[0],p[1]]);
+    } }));
+  const hits=[];
+  for(const [key,v] of near){
+    const i=Math.floor(key/4096), j=key%4096; v.sort((a,b)=>a[0]-b[0]);
+    for(let n=0;n<v.length;n++) if(!n || v[n][0]-v[n-1][0]>4){
+      let mj=v[n][1], ei=v[n][0], ej=v[n][1];
+      for(let q=n;q<v.length && (q===n || v[q][0]-v[q-1][0]<=4);q++){ mj=Math.min(mj,v[q][1]); ei=Math.max(ei,v[q][0]); ej=Math.max(ej,v[q][1]); }
+      hits.push({x:v[n][2], z:v[n][3], i, j, si:v[n][0], sj:mj, ei, ej});
+    }
+  }
+  const junctions=[];
+  for(const h of hits){
+    const near2=junctions.filter(J=>Math.hypot(J.x-h.x,J.z-h.z)<30);
+    let J=near2[0]; if(!J) junctions.push(J={x:h.x, z:h.z, at:new Map(), end:new Map(), pairs:[]});
+    for(const K of near2.slice(1)){ J.pairs.push(...K.pairs);
+      for(const [l,sl] of K.at) J.at.set(l, Math.min(J.at.get(l)??Infinity, sl));
+      for(const [l,el] of K.end) J.end.set(l, Math.max(J.end.get(l)??-Infinity, el));
+      junctions.splice(junctions.indexOf(K),1); }
+    J.pairs.push([h.i,h.j]);
+    for(const [l,sl,el] of [[h.i,h.si,h.ei],[h.j,h.sj,h.ej]]){ J.at.set(l, Math.min(J.at.get(l)??Infinity, sl)); J.end.set(l, Math.max(J.end.get(l)??-Infinity, el)); }
+  }
+  // junctions closer than a bus's room apart along some route are one junction: a bus could never wait between them
+  for(let merged=true; merged;){
+    merged=false;
+    for(let a=0;a<junctions.length && !merged;a++) for(let b=a+1;b<junctions.length && !merged;b++){
+      const A=junctions[a], B=junctions[b];
+      if(![...A.at.keys()].some(l=>B.at.has(l) && B.at.get(l)<A.end.get(l)+24 && A.at.get(l)<B.end.get(l)+24)) continue;
+      A.pairs.push(...B.pairs);
+      for(const [l,sl] of B.at) A.at.set(l, Math.min(A.at.get(l)??Infinity, sl));
+      for(const [l,el] of B.end) A.end.set(l, Math.max(A.end.get(l)??-Infinity, el));
+      junctions.splice(b,1); merged=true;
+    }
+  }
+  junctions.forEach(J=>{
+    const ph=new Map(), deg=l=>J.pairs.filter(p=>p.includes(l)).length;
+    for(const l of [...J.at.keys()].sort((a,b)=>deg(b)-deg(a))){
+      const taken=new Set(J.pairs.filter(p=>p.includes(l)).map(p=>ph.get(p[0]===l?p[1]:p[0])));
+      let c=0; while(taken.has(c)) c++; ph.set(l,c);
+    }
+    J.ph=ph; J.phases=Math.max(...ph.values())+1;
+  });
+  // fewer cars on routes through a junction that could not let them all through: keep its load below 85%
+  const load=J=>{ const need=Array(J.phases).fill(0); for(const [l,p] of J.ph) need[p]=Math.max(need[p], lanes[l].speed/lanes[l].gap/SIG_SAT); return need; };
+  for(const J of junctions){ const Y=load(J).reduce((a,b)=>a+b,0)+SIG_LOST*J.phases/120; if(Y>.85) for(const [l] of J.ph) lanes[l].gap*=Y/.85; }
+  junctions.forEach(J=>{
+    const ph=J.ph;
+    // Webster's cycle: each phase's green in proportion to the busiest route it lets through
+    const need=load(J), Y=need.reduce((a,b)=>a+b,0), L=SIG_LOST*J.phases, C=clamp((1.5*L+5)/Math.max(.1,1-Y), 15*J.phases, 120);
+    J.green=need.map(f=>Math.max(7, (C-L)*f/Y)); J.start=[]; J.cycle=0;
+    for(const g of J.green){ J.start.push(J.cycle); J.cycle+=g+SIG_LOST; }
+    J.offset=hash(J.x*.37+J.z*.71)*J.cycle;
+    // e: where the route has left the junction, so a car only goes in if there is room for it beyond
+    for(const [l,sl] of J.at) lanes[l].stops.push({s:sl-6, e:J.end.get(l)+2, J, ph:ph.get(l)});
+  });
+  for(const l of lanes) l.stops.sort((a,b)=>a.s-b.s);
+  findTurns(lanes, junctions);
+  return junctions;
+}
+// Right turns: where one route crosses another heading off to its right, a car can leave it on a curve that cuts
+// the near corner. On the right of the road that crosses no oncoming lane, and the road it joins has a red light
+// while this one is green, so the junction stays clear.
+function findTurns(lanes, junctions){
+  const P=[0,0,0,0], Q=[0,0,0,0];
+  for(const J of junctions) for(const [a] of J.at) for(const [b] of J.at){
+    if(a===b) continue;
+    // only onto a road that comes into the junction from outside, so a red light holds its own cars back
+    const A=lanes[a], B=lanes[b], st=A.stops.find(x=>x.J===J), sb=B.stops.find(x=>x.J===J);
+    if(!sb || sb.s<10) continue;
+    // where the two centre lines cross
+    let X=null;
+    for(let sa=Math.max(0,J.at.get(a)-12); sa<Math.min(A.length-1, J.end.get(a)+12) && !X; sa+=1){
+      lanePoint2(A,sa,P); const ax=P[0], az=P[1]; lanePoint2(A,sa+1,P);
+      for(let sb=Math.max(0,J.at.get(b)-12); sb<Math.min(B.length-1, J.end.get(b)+12); sb+=1){
+        lanePoint2(B,sb,Q); const bx=Q[0], bz=Q[1]; lanePoint2(B,sb+1,Q);
+        const rx=P[0]-ax, rz=P[1]-az, qx=Q[0]-bx, qz=Q[1]-bz, den=rx*qz-rz*qx; if(Math.abs(den)<1e-6) continue;
+        const t=((bx-ax)*qz-(bz-az)*qx)/den, u=((bx-ax)*rz-(bz-az)*rx)/den;
+        if(t>=0 && t<=1 && u>=0 && u<=1){ X={x:ax+rx*t, z:az+rz*t, sa:sa+t, sb:sb+u}; break; }
+      }
+    }
+    if(!X) continue;
+    lanePoint2(A,X.sa,P); lanePoint2(B,X.sb,Q);
+    if(Q[2]*-P[3]+Q[3]*P[2] < .8) continue;          // B must head off to the right of A, near square to it
+    const R=6.5, s0=Math.max(X.sa-R, st ? st.s+.5 : 0), s1=X.sb+R;
+    if(s0<2 || s1>B.length-8) continue;
+    lanePoint2(A,s0,P); const p0=[P[0],P[1]]; lanePoint2(B,s1,Q); const p2=[Q[0],Q[1]];
+    // the curve may come near no route but these two, unless that route comes in from outside and has its red light
+    // while this one is green
+    // (and the first 8 m of the road it joins)
+    let len=0, px=p0[0], pz=p0[1], clash=false;
+    for(let k=1;k<=24 && !clash;k++){ let x, z;
+      if(k<=16){ const t=k/16; x=(1-t)*(1-t)*p0[0]+2*t*(1-t)*X.x+t*t*p2[0]; z=(1-t)*(1-t)*p0[1]+2*t*(1-t)*X.z+t*t*p2[1]; len+=Math.hypot(x-px,z-pz); px=x; pz=z; }
+      else { lanePoint2(B, s1+(k-16), Q); x=Q[0]; z=Q[1]; }
+      for(const [i,m] of ROUTE_GRID.get(Math.floor(x/10)*8192+Math.floor(z/10))||[]){
+        if(i===a || i===b) continue;
+        const si=lanes[i].stops.find(x=>x.J===J); if(si && si.s>=10 && J.ph.get(i)!==J.ph.get(a)) continue;   // held at its own red
+        const room=si && si.s>=10 ? 3 : 3.6;   // two cars at an angle touch sooner; a route starting here sends cars off from anywhere
+        const pa=lanes[i].points[m-1], pb=lanes[i].points[m], L=Math.hypot(pb.x-pa.x,pb.z-pa.z)||1, ux=(pb.x-pa.x)/L, uz=(pb.z-pa.z)/L;
+        const w=clamp((x-pa.x)*ux+(z-pa.z)*uz,0,L); if(Math.hypot(x-pa.x-ux*w, z-pa.z-uz*w)<room){ clash=true; break; }
+      } }
+    if(clash) continue;
+    (A.turns||(A.turns=[])).push({s0, s1, B, p0, p1:[X.x,X.z], p2, len});
+  }
+  for(const l of lanes) (l.turns||(l.turns=[])).sort((a,b)=>a.s0-b.s0);
+}
+const _jp=[0,0,0,0];
+function lanePoint2(lane,s,out){
+  const a=lane.points; let lo=0, hi=a.length-1;
+  while(hi-lo>1){ const mid=(lo+hi)>>1; if(a[mid].s<s) lo=mid; else hi=mid; }
+  const p=a[lo], q=a[hi], L=q.s-p.s||1, k=(s-p.s)/L;
+  out[0]=p.x+(q.x-p.x)*k; out[1]=p.z+(q.z-p.z)*k; out[2]=(q.x-p.x)/L; out[3]=(q.z-p.z)/L; return out;
+}
+// seconds since this stop's light last turned green: green, then 2.5 s amber, then red until the cycle comes round
+function lightW(st, t){ const J=st.J, C=J.cycle; return ((t+J.offset-J.start[st.ph])%C+C)%C; }
+function lightGreen(st, t, front, v){
+  const w=lightW(st, t), g=st.J.green[st.ph];
+  if(w<g) return true;
+  return w<g+2.5 && st.s-front < v*v/9;   // on amber, go on if too close to stop
+}
+const _tw=new V3();
+const CAR_HALF=[2.14,2.32,2.25,2.35,6.1], CAR_AXLE=[1.31,1.36,1.36,1.36,3.15];
+let TRAFFIC=null;
+function planTraffic(){
+  if(!ROUTES) return;
+  const lanes=ROUTES.map(({rank,points,length})=>{
+    const x=points[points.length-1].x, z=points[points.length-1].z;
+    const bridges=SPANS.filter(b=>points.some(p=>Math.hypot(p.x-b.cx,p.z-b.cz)<b.pb-b.pa+25));
+    const seed=hash(x*.73+z*.43), speed=8+2*rank+2*seed, gap=62+24*hash(z);
+    const X=points.map(p=>p.x), Z=points.map(p=>p.z);
+    return {points,length,bridges,speed,gap,seed,stops:[],cars:[],born:0,
+      x0:Math.min(...X)-450,x1:Math.max(...X)+450,z0:Math.min(...Z)-450,z1:Math.max(...Z)+450};
+  });
+  const junctions=findJunctions(lanes);
+  TRAFFIC={lanes, junctions, heads:buildSignals(lanes)};
+}
+// A pole at the kerb by each stop line, its head facing the oncoming cars. The poles are part of the city; the three
+// lamps on each are instances whose colours follow the light.
+function routeNear(x,z,r){
+  for(let gx=Math.floor((x-r)/10);gx<=Math.floor((x+r)/10);gx++) for(let gz=Math.floor((z-r)/10);gz<=Math.floor((z+r)/10);gz++)
+    for(const [i,m] of ROUTE_GRID.get(gx*8192+gz)||[]){
+      const a=ROUTES[i].points[m-1], b=ROUTES[i].points[m], L=Math.hypot(b.x-a.x,b.z-a.z)||1, ux=(b.x-a.x)/L, uz=(b.z-a.z)/L;
+      const w=clamp((x-a.x)*ux+(z-a.z)*uz,0,L); if(Math.hypot(x-a.x-ux*w, z-a.z-uz*w)<r) return true;
+    }
+  return false;
+}
+function buildSignals(lanes){
+  const heads=[], P=[0,0,0,0], pole=[96,100,102], black=[30,32,34];
+  for(const lane of lanes) for(const st of lane.stops){
+    if(st.s<3) continue;   // a route that begins inside the junction has no approach to stand a light by
+    lanePoint2(lane, st.s, P); const [x,z,hx,hz]=P;
+    // on the pavement behind the first kerb to the right, clear of every lane, not in a house or the water
+    let q=null;
+    const kd=kerbAlong(x,z,-hz,hx,12);   // past a parking lane and a cycle track on the widest streets
+    for(const d of [kd+.6, kd+1.1]){ if(!isFinite(d)) continue;
+      const px=x-hz*d, pz=z+hx*d, y=surfaceAt(px,pz);
+      if(isWater(px,pz) || y>GROUND+.6 || routeNear(px,pz,1.9)) continue;
+      q=[px,pz,Math.max(GROUND,y)]; break;
+    }
+    if(!q || heads.some(h=>Math.hypot(h.x-q[0],h.z-q[1])<1.5 && h.hx*hx+h.hz*hz>.7)) continue;
+    const [px,pz,y]=q, T=tileFor(px,pz), a=Math.atan2(hz,hx);
+    box(T,px,pz,a,.055,.055,y,y+3.3,pole,19);
+    box(T,px-hx*.04,pz-hz*.04,a,.1,.17,y+2.25,y+3.2,black,19);
+    for(let k=0;k<3;k++) box(T,px-hx*.2,pz-hz*.2,a,.06,.12,y+3.1-k*.3,y+3.12-k*.3,black,19);   // a visor over each lamp
+    { const ix=Math.floor((px-bounds[0])/HCELL), iz=Math.floor((pz-bounds[1])/HCELL), j=iz*HW+ix, v=Math.round((y+3.3)*10);   // the pole's own cell: too thin to fill any by centre
+      if(ix>=0 && iz>=0 && ix<HW && iz<HH && v>H2[j]) H2[j]=v; }
+    heads.push({x:px, z:pz, y, hx, hz, st, state:-1});
+  }
+  return heads;
+}
+const _lampC=new THREE.Color();
+const LAMP_ON=[[4,.15,.08],[4,1.9,.12],[.15,3.4,1.6]], LAMP_OFF=[[.09,.025,.02],[.09,.07,.02],[.02,.08,.05]];
+function buildTraffic(){
+  if(!TRAFFIC) return;
+  const {lanes,junctions,heads}=TRAFFIC;
+  // red at the top, amber, green at the bottom, on the face toward the traffic
+  const lamps=new THREE.InstancedMesh(new THREE.BoxGeometry(.02,.19,.19), new THREE.MeshBasicMaterial({color:0xffffff}), Math.max(1,heads.length*3));
+  const M=new THREE.Matrix4(), Q=new THREE.Quaternion(), Y=new THREE.Vector3(0,1,0), S=new THREE.Vector3(1,1,1), V=new THREE.Vector3(), C=new THREE.Color();
+  heads.forEach((h,i)=>{ Q.setFromAxisAngle(Y, Math.atan2(-h.hz,h.hx));
+    for(let k=0;k<3;k++){ lamps.setMatrixAt(i*3+k, M.compose(V.set(h.x-h.hx*.15, h.y+3.0-k*.3, h.z-h.hz*.15), Q, S)); lamps.setColorAt(i*3+k, C.setRGB(...LAMP_OFF[k])); } });
+  lamps.count=heads.length*3; lamps.frustumCulled=false; scene.add(lamps);
+  movers.traffic={lanes,junctions,heads,lamps,t:Infinity,where:(l,c,s)=>{ carAt(l,c,s,_tw); return [_tw.x,_tw.z]; },batches:[0,1,2,3].map(i=>roadBatch(parkedCar(i),256,true)).concat(roadBatch(cityBus(),64,true))};
+}
+let carIds=0;
+function newCar(lane, s){
+  const r=hash(lane.seed*37+lane.born), type=lane.length>500 && r<.075?4:r<.55?0:r<.86?1:r<.97?2:3;
+  const col=type===3?[31,36,43]:CAR_COLS[Math.floor(hash(lane.born+lane.seed)*CAR_COLS.length)];
+  lane.born++; return {s, v:lane.speed, type, col, half:CAR_HALF[type], id:carIds++, plan:null, turn:null, seen:-Infinity};
+}
+// Spread the cars out, then run 40 s so the queues at the lights have formed before anyone looks.
+function resetTraffic(tr, time){
+  for(const lane of tr.lanes){
+    lane.born=0; lane.cars=[]; lane.next=0;
+    for(let s=lane.length-hash(lane.seed*5)*lane.gap; s>0; s-=lane.gap) lane.cars.push(newCar(lane, s));
+  }
+  for(tr.t=time-40; tr.t<time; tr.t+=.1) stepTraffic(tr, .1);
+  tr.t=time;
+}
+// Each car speeds up to its lane's speed, keeps 2.5 m behind the car in front and stops at a red light, braking
+// so that it would come to rest just in time. Now and then a car turns right: it slows for the corner, follows the
+// curve while still counted on its old route, then joins the new one if there is room.
+function stepTraffic(tr, dt){
+  const moved=[];
+  for(const lane of tr.lanes){
+    const cars=lane.cars;
+    for(let n=0;n<cars.length;n++){
+      const c=cars[n], front=c.s+c.half; let d=Infinity;
+      if(n>0){ const L=cars[n-1]; d=L.s-L.half-front-2.5; }
+      for(let k=0;k<lane.stops.length;k++){
+        const st=lane.stops[k];
+        if(st.s<front-.5) continue;
+        if(st.s-front>d || st.s-front>80) break;
+        // red, or green with no room past the junction for this car: wait at the line. With another stop line close
+        // beyond, count the cars already queued for it as if they will all have to stop there.
+        const L=cars[n-1], nx=lane.stops[k+1]; let blocked=L && L.v<3 && L.s-L.half<st.e+2*c.half+1;
+        if(!blocked && nx && nx.s-st.e<60 && nx.s-st.e>=2*c.half+.5){
+          let lim=nx.s;
+          for(let m=n-1;m>=0;m--){ const o=cars[m]; if(o.s+o.half>nx.s) break; if(o.s-o.half>st.s-1) lim-=2*o.half+2.5; }
+          blocked=lim-st.e<2*c.half+.5;
+        }
+        if(blocked || !lightGreen(st, tr.t, front, c.v)){ d=Math.min(d, st.s-front); break; }
+      }
+      // decide once, 30 m out, whether to take the next right turn
+      if(!c.turn && !c.plan) for(const t of lane.turns){
+        if(t.s0<c.s) continue; if(t.s0-c.s>30 || t.s0<=c.seen) break;
+        c.seen=t.s0; if(hash(c.id*.731+t.s0*.013)<.3) c.plan=t; break;
+      }
+      let top=lane.speed;
+      if(c.plan) top=Math.min(top, Math.sqrt(30+5*Math.max(0, c.plan.s0-c.s)));
+      if(c.turn) top=Math.min(top, 5.5);
+      const want=Math.min(top, Math.sqrt(2*3.5*Math.max(0,d-.3)));
+      c.v=c.v<want ? Math.min(want, c.v+2.2*dt) : Math.max(want, c.v-8*dt, 0);
+      c.s+=c.v*dt;
+      if(c.plan && c.s>=c.plan.s0){
+        const t=c.plan, room=!t.B.cars.some(o=>Math.abs(o.s-t.s1)<o.half+c.half+4);
+        c.plan=null; if(room) c.turn=t;
+      }
+      if(c.turn && c.s-c.turn.s0>=c.turn.len) moved.push([lane,c]);
+    }
+    while(cars.length && cars[0].s-cars[0].half>lane.length) cars.shift();
+    // a new car comes on at the start of the lane every gap's worth of driving, if there's room
+    lane.next-=dt*lane.speed;
+    const last=cars[cars.length-1];
+    // and not into a junction against the light, where a route begins inside one
+    const st=lane.stops[0], w=st ? lightW(st, tr.t) : 0, open=!st || st.s>4 || w<st.J.green[st.ph]-2.5;
+    if(lane.next<=0 && open && (!last || last.s-last.half>8)){ const c=newCar(lane, -CAR_HALF[0]); if(last) c.v=Math.min(c.v, last.v+2); cars.push(c); lane.next=lane.gap; }
+  }
+  for(const [lane,c] of moved){
+    const t=c.turn, B=t.B.cars; lane.cars.splice(lane.cars.indexOf(c),1);
+    c.s=t.s1+(c.s-t.s0-t.len); c.turn=null; c.seen=c.s;
+    let k=0; while(k<B.length && B[k].s>c.s) k++; B.splice(k,0,c);
+  }
+}
+// Where a car is drawn: on its route, or on the curve of the corner it is turning
+function carAt(lane, c, s, out){
+  const t=c.turn, u=t ? s-t.s0 : 0;
+  if(!t || u<=0) return lanePoint(lane, s, out);
+  if(u>=t.len) return lanePoint(t.B, t.s1+u-t.len, out);
+  const k=u/t.len, a=(1-k)*(1-k), b=2*k*(1-k), e=k*k, x=a*t.p0[0]+b*t.p1[0]+e*t.p2[0], z=a*t.p0[1]+b*t.p1[1]+e*t.p2[1];
+  return out.set(x, roadHeight(x,z,lane.bridges), z);
 }
 function lanePoint(lane,s,out){
   const a=lane.points;
   let lo=0, hi=a.length-1;
   while(hi-lo>1){ const mid=(lo+hi)>>1; if(a[mid].s<s) lo=mid; else hi=mid; }
-  const p=a[lo], q=a[hi], k=(s-p.s)/(q.s-p.s);
+  const p=a[lo], q=a[hi], k=(s-p.s)/(q.s-p.s||1);
   const x=p.x+(q.x-p.x)*k,z=p.z+(q.z-p.z)*k;
   return out.set(x,roadHeight(x,z,lane.bridges),z);
 }
@@ -2272,25 +2596,28 @@ function roadPose(front,back){
 }
 function updateTraffic(){
   if(!movers.traffic) return;
-  // shots.py can hold street scenery at a known instant for close-ups.
-  const {lanes,batches}=movers.traffic, cam=camera.position, time=movers.previewTime??T;
+  // shots.py can hold street scenery at a known instant for close-ups; going back in time starts again from there.
+  const tr=movers.traffic, {lanes,batches}=tr, cam=camera.position, time=movers.previewTime??T;
+  if(!(time>=tr.t-1e-3)) resetTraffic(tr, time);
+  for(let n=0; tr.t<time-1e-6 && n<200; n++){ const dt=Math.min(.05, time-tr.t); stepTraffic(tr, dt); tr.t+=dt; }
+  tr.t=Math.max(tr.t, time);
+  // the lamps: 0 red, 1 amber, 2 green
+  let changed=false;
+  tr.heads.forEach((h,i)=>{ const w=lightW(h.st, tr.t), g=h.st.J.green[h.st.ph], s=w<g ? 2 : w<g+2.5 ? 1 : 0;
+    if(s===h.state) return; h.state=s; changed=true;
+    for(let k=0;k<3;k++) tr.lamps.setColorAt(i*3+k, _lampC.setRGB(...(k===s ? LAMP_ON[k] : LAMP_OFF[k]))); });
+  if(changed) tr.lamps.instanceColor.needsUpdate=true;
   for(const {m} of batches) m.count=0;
-  // Fixed spacing along each lane leaves room for a bus. Entering
-  // or leaving the camera's range doesn't reset anyone's position.
   for(const lane of lanes){
     if(cam.x<lane.x0 || cam.x>lane.x1 || cam.z<lane.z0 || cam.z>lane.z1) continue;
-    const {length,gap,speed,phase,seed}=lane, travel=time*speed+phase;
-    for(let j=Math.ceil(-travel/gap);;j++){
-      const s=travel+j*gap; if(s>length) break;
-      lanePoint(lane,s,roadCentre);
+    for(const c of lane.cars){
+      if(c.s<0 || c.s>lane.length) continue;
+      carAt(lane,c,c.s,roadCentre);
       const dx=roadCentre.x-cam.x,dz=roadCentre.z-cam.z;
       if(dx*dx+dz*dz>450*450 || parkedHidden(roadCentre.x,roadCentre.z)) continue;
-      const r=hash(seed*37+j), type=length>500 && r<.075?4:r<.55?0:r<.86?1:r<.97?2:3;
-      const axle=type===4?3.15:type===0?1.31:1.36, group=batches[type];
-      if(group.m.count>=group.m.instanceMatrix.count) continue;
-      const matrix=roadPose(lanePoint(lane,s+axle,roadFront),lanePoint(lane,s-axle,roadBack));
-      const col=type===3?[31,36,43]:CAR_COLS[Math.floor(hash(j+seed)*CAR_COLS.length)];
-      roadInstance(group,matrix,col);
+      const group=batches[c.type]; if(group.m.count>=group.m.instanceMatrix.count) continue;
+      const axle=CAR_AXLE[c.type];
+      roadInstance(group, roadPose(carAt(lane,c,c.s+axle,roadFront),carAt(lane,c,c.s-axle,roadBack)), c.col);
     }
   }
   batches.forEach(roadUpload);
@@ -2318,7 +2645,17 @@ function bikeAt(){
   }
   box(T,-.035,0,0,.065,.067,1.4,1.56,skin);
   ball(T,.012,1.605,0,.124,skin,19,8);
-  lathe(T,0,0,[[.132,1.63],[.128,1.71],[.08,1.76],[.001,1.78]],8,[39,42,49],19);
+  // a face: hair round the back and sides of the head under the cap, and eyes, brows, nose and mouth in front
+  const hair=[62,44,32], dark=[24,20,18];
+  ball(T,-.022,1.618,0,.127,hair,19,8);
+  for(const s of [-1,1]){
+    box(T,.13,s*.047,0,.014,.019,1.596,1.624,dark);
+    box(T,.126,s*.047,0,.014,.03,1.634,1.646,hair);
+  }
+  box(T,.146,0,0,.02,.017,1.556,1.6,[186,122,90]);
+  box(T,.106,0,0,.01,.032,1.526,1.539,[150,82,72]);   // set into the chin, which curves back
+  box(T,.13,0,0,.055,.1,1.658,1.672,[39,42,49]);   // the cap's peak
+  lathe(T,0,0,[[.132,1.66],[.128,1.73],[.08,1.78],[.001,1.8]],8,[39,42,49],19);
   const limb=new Tile();
   box(limb,0,0,0,.5,.5,-.5,.5,paint);
   quad(limb,[[-.5,-.5,-.5],[.5,-.5,-.5],[.5,-.5,.5],[-.5,-.5,.5]],[0,-1,0],paint,19,0);
@@ -5423,6 +5760,75 @@ function buildNyhavnShip(T, s, A, ux, uz, nx, nz){
   shipRod(T, P3(aMa, 0, dkH+aMh-0.40), P3(-hl*0.94, 0, dkH+bulH), 0.028, 0.026, rig);           // backstay to stern
   rasterFill([rH], j=>{ H2[j]=Math.max(H2[j], Math.round((dkH+bulH+0.4)*10)); });
 }
+// Nyhavn's four houseboats, BBR's floating buildings: hull outline from BBR, cabin heights from the laser scan (top of
+// cabin, metres above the water; on: stacked on the cabin before), how far along each cabin runs (0 stern, 1 bow, bows all point east) from
+// the 10 cm aerial photo, which is also draped over every roof and deck, and hull colours from the canal side in the oblique photos. Window rows are by eye.
+const HOUSEBOATS=[
+  // a restaurant ship: one white saloon on nearly the whole deck, a dark glazed upper deck forward
+  { x:445.8, z:27.8, hull:[38,42,48], deck:1.5, cabins:[{a:.04,b:.9,top:5.2,inset:.35},{a:.58,b:.86,top:6.4,inset:.7,on:1,glass:1}] },
+  // a glazed saloon under one long white tent roof
+  { x:557.8, z:52.5, hull:[118,96,80], deck:1.3, cabins:[{a:.04,b:.92,top:3.0,inset:.25,glass:1,ridge:3.9}] },
+  // an open aft deck, a long low cabin with rooflights, a raised white wheelhouse forward
+  { x:416.9, z:16.7, hull:[44,44,50], deck:1.5, cabins:[{a:.13,b:.7,top:3.0,inset:.4},{a:.7,b:.86,top:4.3,inset:.6}] },
+  // a small motor boat with a teal cabin roof
+  { x:523.0, z:37.4, hull:[140,44,38], deck:1.2, cabins:[{a:.36,b:.78,top:2.8,inset:.5}] },
+];
+function buildHouseboats(){
+  const ux=0.9117, uz=0.411, white=[232,230,224], win=[54,60,66];
+  const ring=r=>ringArea(r)<0 ? new Float32Array(Array.from({length:r.length/2},(_,i)=>[r[r.length-2-i*2], r[r.length-1-i*2]]).flat()) : r;
+  const inset=(r,d)=>{ const q=insetRing(r,d); return Math.abs(ringArea(q))<Math.abs(ringArea(r)) ? q : insetRing(r,-d); };
+  // the part of a ring between two distances along the canal (Sutherland-Hodgman against two lines)
+  const clipU=(r,u0,u1)=>{ let P=[]; for (let i=0;i<r.length;i+=2) P.push([r[i],r[i+1]]);
+    for (const [k,lim] of [[1,u0],[-1,u1]]){ const Q=[], f=p=>k*((p[0]*ux+p[1]*uz)-lim);
+      P.forEach((p,i)=>{ const q=P[(i+1)%P.length], fp=f(p), fq=f(q);
+        if (fp>=0) Q.push(p); if ((fp>=0)!==(fq>=0)){ const t=fp/(fp-fq); Q.push([p[0]+(q[0]-p[0])*t, p[1]+(q[1]-p[1])*t]); } }); P=Q; }
+    return ring(new Float32Array(P.flat())); };
+  for (const b of HOUSEBOATS){
+    if (!b.ring) continue;
+    const rH=ring(b.ring), T=tileFor(b.x, b.z), D=b.deck;
+    let u0=Infinity, u1=-Infinity; for (let i=0;i<rH.length;i+=2){ const u=rH[i]*ux+rH[i+1]*uz; u0=Math.min(u0,u); u1=Math.max(u1,u); }
+    // hull: dark waterline, painted topsides, a pale rubbing strake, the deck draped with the photo
+    walls(T, rH, -0.25, 0.3, [52,30,26], 19, 0, 3, 0);
+    walls(T, rH, 0.3, D-0.14, b.hull, 19, 0, 3, 0);
+    walls(T, rH, D-0.14, D, white, 19, 0, 3, 0);
+    cap(T, [rH], D, white, 17, 0);
+    rasterFill([rH], j=>{ const v=Math.round(D*10); if (v>H2[j]) H2[j]=v; });
+    // deck rail: a thin top rail on posts, 1 m up, just inside the deck edge
+    const rail=inset(rH, 0.12);
+    walls(T, rail, D+0.96, D+1.02, [208,208,204], 19, 0, 3, 0);
+    for (let i=0;i<rail.length;i+=2){ const j=(i+2)%rail.length, L=Math.hypot(rail[j]-rail[i], rail[j+1]-rail[i+1]);
+      for (let t=0;t<L;t+=1.6){ const k=t/L; box(T, rail[i]+(rail[j]-rail[i])*k, rail[i+1]+(rail[j+1]-rail[i+1])*k, 0, .025, .025, D, D+.98, [208,208,204], 19); } }
+    let prev=D;
+    for (const c of b.cabins){
+      const base=c.on ? prev+.12 : D;   // on: stands on the cabin before
+      const r=clipU(inset(rH, c.inset), u0+c.a*(u1-u0), u0+c.b*(u1-u0)), top=c.top, n=r.length/2;
+      walls(T, r, base, top, white, 19, 0, 3, 0);
+      // windows along every side long enough for one, dark by day and lit at night
+      for (let i=0;i<n;i++){
+        const j=(i+1)%n, ax=r[i*2], az=r[i*2+1], dx=r[j*2]-ax, dz=r[j*2+1]-az, L=Math.hypot(dx,dz); if (L<1.2) continue;
+        const ox=dz/L*.03, oz=-dx/L*.03, m=Math.max(1, Math.round(L/(c.glass ? 1.2 : 1.6))), w=c.glass ? L/m-.12 : Math.min(.95, L/m-.3);
+        const h=top-base, y0=base+(c.glass ? .3 : Math.min(.8, .3*h)), y1=top-(c.glass ? .12 : Math.min(.7, .18*h));
+        for (let k=0;k<m;k++){ const t=(k+.5)/m, x=ax+dx*t+ox, z=az+dz*t+oz, hx=dx/L*w/2, hz=dz/L*w/2;
+          quad(T, [[x-hx,y0,z-hz],[x+hx,y0,z+hz],[x+hx,y1,z+hz],[x-hx,y1,z-hz]], [dz,0,-dx], win, 14, 7); }
+      }
+      if (c.ridge){
+        // a tent roof hipped to a ridge down the middle, overhanging the walls
+        const e=inset(r,-.3); let v0=0, cu0=Infinity, cu1=-Infinity; const m=e.length/2;
+        for (let i=0;i<e.length;i+=2){ const u=e[i]*ux+e[i+1]*uz; v0+=-e[i]*uz+e[i+1]*ux; cu0=Math.min(cu0,u); cu1=Math.max(cu1,u); } v0/=m;
+        const hw=2.4, rp=k=>{ const u=clamp(e[k*2]*ux+e[k*2+1]*uz, cu0+hw, cu1-hw); return [u*ux-v0*uz, c.ridge, u*uz+v0*ux]; };
+        for (let i=0;i<m;i++){ const j=(i+1)%m; quad(T, [[e[i*2],top,e[i*2+1]],[e[j*2],top,e[j*2+1]],rp(j),rp(i)], [0,1,0], white, 17, 0); }
+        cap(T, [e], top-.02, white, 19, 0);
+        rasterFill([r], j=>{ const v=Math.round(c.ridge*10); if (v>H2[j]) H2[j]=v; });
+      } else {
+        walls(T, r, top, top+.12, white, 19, 0, 3, 0);
+        cap(T, [r], top+.12, white, 17, 0);
+        rasterFill([r], j=>{ const v=Math.round((top+.12)*10); if (v>H2[j]) H2[j]=v; });
+      }
+      prev=top;
+    }
+  }
+}
+
 // Nyhavn's moored wooden sailing ships & canal tour boats, placed from the 10 cm 2025 aerial photo and 0.4 m laser scan
 // (leaving the 4 BBR-mapped floating houseboats at t=215, 246 south & t=322, 359 north, plus Nyhavnsbroen, clear).
 function buildBoats(){

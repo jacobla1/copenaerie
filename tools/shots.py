@@ -27,6 +27,8 @@ VIEWS = {
     # water
     'nyhavn': ([600, 9, 80], [332, 3, -30], 60),
     'nyhavn_ships': ([394, 5.4, 2], [344, 4.8, -26], 52),
+    'houseboats': ([470, 9, -2], [445, 3, 28], 50),
+    'houseboats_north': ([533, 6, 82], [545, 2.5, 46], 50),
     'harbourbus': ([796, 7.6, 82], [768, 2.2, 54], 48),
     'nyhavn_low': ([455, 3.2, 18], [425, 0.8, -2], 50),
     'canal': ([560, 6, 745], [395, 2, 935], 60),
@@ -70,6 +72,8 @@ VIEWS = {
     'cars_low': ([630, 3.8, 629], [655, 3, 598], 52),
     'cyclist': ([256.5, 8.15, 599.4], [252.2, 7.7, 602.2], 42),
     'traffic': ([-217, 16, 1153], [-300, 6, 1072], 50),
+    'junction': ([-640, 24, -440], [-666, 2, -465], 55),
+    'parked_lane': ([-800, 9, -795], [-812, 2, -765], 55),
     'citybus': ([-316, 10.2, 1039], [-315, 8.35, 1056], 44),
     'hatchback': ([628, 3.5, 629], [632.2, 2.7, 629.8], 50),
     'estate': ([642, 4, 611], [646.6, 2.7, 612.1], 48),
@@ -227,9 +231,9 @@ def main():
             os.makedirs(OUT, exist_ok=True); paths = []
             for name, v in views.items():
                 # Keep the subject in frame regardless of how many other stills came first.
-                if name in ('cyclist', 'traffic', 'citybus'): g.js('__dbg.movers.previewTime=1.8')
+                if name in ('cyclist', 'traffic', 'citybus', 'junction', 'parked_lane'): g.js('__dbg.movers.previewTime=1.8')
                 g.look(*v); paths.append(os.path.join(OUT, f'{name}{tag}.png')); g.shot(paths[-1])
-                if name in ('cyclist', 'traffic', 'citybus'): g.js('delete __dbg.movers.previewTime')
+                if name in ('cyclist', 'traffic', 'citybus', 'junction', 'parked_lane'): g.js('delete __dbg.movers.previewTime')
             out = os.path.join(OUT, f'sheet{tag}.png'); sheet(paths, out, *((4, 700) if len(paths) > 8 else ())); print(out)
         for l in g.log: print('page:', l)
 

@@ -76,6 +76,8 @@ Full mode draws 20,984 parked cars and 10,577 bicycles. Lite mode still omits bo
 - [x] More detailed harbour buses
 - [x] Rigging and deck details on Nyhavn's ships
 - [x] City buses and moving traffic on the main streets
+- [x] Traffic lights where routes meet, with signal heads, cars that follow, queue and turn right, parked cars kept out of moving lanes
+- [x] Faces for cyclists; Nyhavn's four BBR houseboats built as boats
 
 ### Moving traffic checks, 17 December 2026
 
@@ -158,6 +160,8 @@ Today: the windows are good, but walls are plain and some are blank.
 - [ ] Downpipes and light weathering
 
 ## Log
+
+- **2026-12-18:** Moving traffic gets traffic lights wherever two routes cross or merge within a car's width (74 junctions; those closer than a bus can wait between are one), timed by Webster's method from the routes' traffic (cycles 40–120 s), with 144 signal heads on poles behind the mapped kerbs (`city.kerb`) whose lamps follow the phases and glow at night. Cars follow and queue, enter a junction only if there is room beyond it, and now and then take one of 103 right turns that cross no route on the same green. Routes through a junction loaded above 85% carry fewer cars. The two directions of a street are pushed 2.8 m apart where they came out closer (457 of 4,073 route points, median 0.21 m, at most 1.44 m), never to within 1 m of a kerb. Over two minutes, overlaps between cars fell from 127 to 0, and none in ten minutes; queues stay level. Parked cars that reach into a moving lane (about 195 of 21,000, mostly where OpenStreetMap parking areas cover the carriageway) are left out. Cyclists have eyes, brows, nose, mouth and hair under the cap. Nyhavn's four BBR houseboats, until now plain 2.5–3.9 m boxes, are boats: hull outline from BBR, cabin tops from the laser scan (2.8–6.4 m above the water), roofs and decks draped with the aerial photo, hull colours from the canal side in the oblique photos, window rows by eye and lit at night, solid in `H2`. Frame times unchanged, full and lite. Still flawed: 71 of 215 stop lines have no mapped kerb within 12 m to the right and get no signal head; no left turns; the laser scan caught only half of the small red-hulled houseboat, which seems to have moved between scan and photo; faces read only close up.
 
 - **2026-12-17:** Electric Damen Ferry 2306 E3 harbour buses (23.3 × 6.0 m, Movia yellow with green electric stripe, stepped smoked glazing, forward-raked wheelhouse, open bow deck and Dannebrog) and 20 Nyhavn vessels (placed from the 10 cm 2025 aerial photo and 0.4 m laser scan, with tapered masts, spars, furled sails, deckhouses, bulwarks, fenders, matte standing rigging and solid masts in `H2`) built by Gemini in `index.html`, with no measurable frame-time regression.
 - **2026-12-17:** Bridge cyclists pedal with their speed. Added instanced cars and yellow electric city buses on 80 directed OpenStreetMap routes in full and lite, with deck slopes and night lights. Moving traffic has no collisions or junction control.
