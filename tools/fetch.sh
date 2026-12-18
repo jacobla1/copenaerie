@@ -8,15 +8,18 @@
 #     vand_oversigtskort  harbour, canals and lakes
 #     automatisk_detekterede_traeer_kk_beta  detected trees with height and crown area
 #     trae_basis       the municipality's tree register: species, category (street, park, ...) and crown size
+#     dp_haek, dp_bevoksninger, dp_pur_formkl_buske, dp_graes  the park maintenance plan (driftsplan): hedges, shrub
+#                      beds and thickets, clipped shrubs, lawns and verges, on the municipality's own land
 #   OpenStreetMap via the Overpass API (© OpenStreetMap contributors, ODbL)
-#     tall building:parts, spires and domes, plus building/roof colour tags; bridge outlines and the roads across them
+#     tall building:parts, spires and domes, plus building/roof colour tags; bridge outlines and the roads across them;
+#     hedges, scrub, grass, parks and gardens (for the state's gardens, courtyards and private hedges)
 set -e
 cd "$(dirname "$0")/raw"
 BBOX_LL="12.555,55.662,12.615,55.698"
 OSM_BBOX="55.662,12.555,55.698,12.615"
 WFS="https://wfs-kbhkort.kk.dk/k101/ows?service=WFS&version=1.0.0&request=GetFeature&outputFormat=json&srsName=EPSG:25832&bbox=$BBOX_LL,EPSG:4326"
 
-for L in vand_oversigtskort automatisk_detekterede_traeer_kk_beta; do
+for L in vand_oversigtskort automatisk_detekterede_traeer_kk_beta dp_haek dp_bevoksninger dp_pur_formkl_buske dp_graes; do
   echo "kbhkort: $L"
   curl -sS -m 300 "$WFS&typeName=k101:$L" -o "$L.json"
 done
@@ -36,4 +39,6 @@ echo "overpass: streets (for the lamps hung over them)"
 curl -sS -m 180 -A "$UA" --data-urlencode "data=[out:json][timeout:120];way[\"highway\"~\"^(primary|secondary|tertiary|residential|unclassified|living_street|pedestrian)$\"]($OSM_BBOX);out tags geom;" https://overpass-api.de/api/interpreter -o osm_streets.json
 echo "overpass: squares, pedestrian areas, parking and bicycle parking"
 curl -sS -m 180 -A "$UA" --data-urlencode "data=[out:json][timeout:120];(way[\"place\"=\"square\"]($OSM_BBOX);relation[\"place\"=\"square\"]($OSM_BBOX);way[\"highway\"=\"pedestrian\"][\"area\"=\"yes\"]($OSM_BBOX);relation[\"highway\"=\"pedestrian\"]($OSM_BBOX);way[\"area:highway\"]($OSM_BBOX);way[\"amenity\"=\"parking\"]($OSM_BBOX);nwr[\"amenity\"=\"bicycle_parking\"]($OSM_BBOX);way[\"man_made\"=\"quay\"]($OSM_BBOX););out body geom;" https://overpass-api.de/api/interpreter -o osm_areas.json
+echo "overpass: hedges, scrub, grass, parks and gardens"
+curl -sS -m 240 -A "$UA" --data-urlencode "data=[out:json][timeout:200];(way[\"barrier\"=\"hedge\"]($OSM_BBOX);nwr[\"natural\"=\"scrub\"]($OSM_BBOX);nwr[\"landuse\"=\"grass\"]($OSM_BBOX);nwr[\"leisure\"~\"^(park|garden)$\"]($OSM_BBOX););out tags geom;" https://overpass-api.de/api/interpreter -o osm_green.json
 echo done

@@ -419,17 +419,21 @@ const depthMat = new THREE.ShaderMaterial({ vertexShader:`void main(){ gl_Positi
 //   18 street lamp glow, 19 plain matte (chimneys, gutters, small street furniture), 20 raised ground draped with the photo,
 //   21 wet bronze (its occlusion in aWin.w), 22 rock, 23 iron railing (bars cut by the shader, in railing tiles only),
 //   24 a balcony's French doors, 25 plain matte lit as the walls are (cornices, balcony slabs, awnings, signs: 19 is
-//   lit to match the aerial photo, which shows walls too bright); 14 with seed 7 is a cabin window, lit at night
+//   lit to match the aerial photo, which shows walls too bright), 26 clipped hedge; 14 with seed 7 is a cabin window,
+//   lit at night
 // Iron railings (kind 23): bars 12 cm apart between a top and a bottom rail, a band of rings under the top rail, a post at
-// each end; vWin is (along, up, height, length). Once the bars are under a pixel a screen-door of about the same density
-// stands for them. Railings have meshes of their own (RAIL defined), so only they pay for discard
+// each end; vWin is (along, up, height, length). Once the bars are under a pixel, a screen-door covering as much as the
+// iron would stands for them. Railings have meshes of their own (RAIL defined), so only they pay for discard
 const RAIL_GLSL = `float railIron(vec4 w){
   float u = w.x, h = w.y, H = w.z, b = H - 0.24, fu = fwidth(u) + 1e-5;
   float rails = max(max(step(H - 0.045, h), step(h, 0.035)), max(step(abs(h - b), 0.012), step(min(u, w.w - u), 0.03)));
   float q = (fract(u/0.12) - 0.5)*0.12, r = length(vec2(q, h - (H - 0.135)));
   float fine = step(b, h) > 0.5 ? step(abs(r - 0.045), 0.008) : step(abs(q), 0.009);
-  float d = fract(52.9829189*fract(dot(floor(gl_FragCoord.xy), vec2(0.06711056, 0.00583715))));
-  return mix(max(rails, fine), step(d, 0.42), smoothstep(0.008, 0.025, max(fu, fwidth(h))));
+  // too small to draw: the share of iron, which grows as the bars close up behind one another seen edge-on (fu much
+  // larger than fh), up to a solid panel; only at a distance seen square on does a screen-door stand for it
+  float d = fract(52.9829189*fract(dot(floor(gl_FragCoord.xy), vec2(0.06711056, 0.00583715)))), fh = fwidth(h) + 1e-5;
+  float cover = clamp(0.3*fu/fh, 0.3, 1.0);
+  return mix(max(rails, fine), step(d, cover), smoothstep(0.008, 0.025, max(fu, fh)));
 }`;
 const cityVS = `attribute vec4 aWin; attribute vec4 aInfo; attribute vec3 aCol;
   varying vec3 vW; varying vec3 vN; varying vec3 vCol; varying vec4 vWin; varying vec4 vInfo;
@@ -460,23 +464,42 @@ const cityMat = new THREE.ShaderMaterial({
       // buildings over by a few metres, so their roofs would otherwise wear the street beside them (capLean)
       vec3 pho = photo(vW.xz + (vWin.z < -0.5 ? vWin.xw : vec2(0.0))), fn = normalize(cross(dFdx(vW), dFdy(vW)) + vec3(0.0, 1e-7, 0.0));
       float fwH = fwidth(h), fwU = fwidth(vWin.x);
-      if (kind > 24.5){
+      if (kind > 25.5){
+        // a clipped hedge: small leaves in two sizes over each face, shady gaps between them, darker toward the foot,
+        // each size fading out before it would shimmer; the leaves tip the normal a little
+        vec2 p2 = abs(n.y) > 0.5 ? vW.xz : vec2(dot(vW.xz, vec2(-n.z, n.x)), vW.y);
+        float fw2 = fwidth(p2.x) + fwidth(p2.y), k1 = 1.0 - smoothstep(0.01, 0.03, fw2), k2 = 1.0 - smoothstep(0.03, 0.12, fw2);
+        float l1 = vnoise(p2*34.0), l2 = vnoise(p2*11.0 + 3.1), gap = vnoise(p2*4.5 + 7.7);
+        alb *= 1.0 + 0.55*(l1 - 0.5)*k1 + 0.4*(l2 - 0.5)*k2;
+        alb *= mix(1.0, mix(0.6, 1.0, smoothstep(0.22, 0.38, gap)), clamp(k2 + 0.6, 0.0, 1.0));
+        alb *= 0.6 + 0.4*smoothstep(0.0, 0.7, vW.y - ${GROUND.toFixed(1)});
+        vec3 tg = abs(n.y) > 0.5 ? vec3(1.0, 0.0, 0.0) : vec3(-n.z, 0.0, n.x);
+        n = normalize(n + (tg*(l2 - 0.5) + vec3(0.0, 0.8, 0.0)*(l1 - 0.5)*(1.0 - abs(n.y)))*0.6*k2);
+      } else if (kind > 24.5){
         alb *= 0.9 + 0.2*vnoise(vec2(vW.x + vW.z, vW.y)*3.0);
       } else if (kind > 23.5){
-        // a balcony's French doors, drawn on the wall over the window the shader put there: two glazed leaves with a
-        // panel at the foot and a bar across, in a painted frame, the opening's edge in shadow (vWin: across, up, width, height)
+        // a balcony's doors, drawn on the wall over the window the shader put there (vWin: across, up, width, height).
+        // vInfo.z: the door's own number 0..99, plus 100 on modern blocks. Older blocks: two glazed leaves with a panel
+        // at the foot and a bar across, in a painted frame; modern ones: plain glass in a dark frame, split down the
+        // middle when wide. Each pane is tipped a little, so its reflection differs from the next; some doors have a
+        // pale curtain behind them, folded; lit at night above 55
         float W = vWin.z, Hd = vWin.w, du = vWin.x*W, dv = vWin.y*Hd, ew = fwidth(du) + 1e-4;
+        float modern = step(99.5, vInfo.z), dn = mod(vInfo.z, 100.0), fw0 = modern > 0.5 ? 0.05 : 0.07;
         float edge = min(min(du, W - du), Hd - dv);
-        float fr = 1.0 - box(du, 0.07, W - 0.07, ew)*box(dv, 0.0, Hd - 0.07, ew);
-        float mid = 1.0 - smoothstep(0.025, 0.025 + ew, abs(du - W*0.5));
+        float fr = 1.0 - box(du, fw0, W - fw0, ew)*box(dv, modern > 0.5 ? 0.05 : 0.0, Hd - fw0, ew);
+        float mid = (1.0 - smoothstep(0.025, 0.025 + ew, abs(du - W*0.5)))*(modern > 0.5 ? step(1.5, W) : 1.0);
         float leaf = fract(vWin.x*2.0)*W*0.5;
-        float bars = (1.0 - smoothstep(0.018, 0.018 + ew, abs(dv - Hd*0.62))) + (1.0 - smoothstep(0.018, 0.018 + ew, abs(leaf - W*0.25)))*step(Hd*0.62, dv);
-        float panel = step(dv, 0.62);
+        float bars = ((1.0 - smoothstep(0.018, 0.018 + ew, abs(dv - Hd*0.62))) + (1.0 - smoothstep(0.018, 0.018 + ew, abs(leaf - W*0.25)))*step(Hd*0.62, dv))*(1.0 - modern);
+        float panel = step(dv, 0.62)*(1.0 - modern);
         win = 1.0 - max(max(fr, mid), max(bars, panel));
-        alb *= 1.0 - 0.2*box(fract(vWin.x*2.0), 0.15, 0.85, 0.02)*box(dv, 0.08, 0.55, ew);   // the panels sit back
+        alb *= 1.0 - 0.2*box(fract(vWin.x*2.0), 0.15, 0.85, 0.02)*box(dv, 0.08, 0.55, ew)*(1.0 - modern);   // the panels sit back
         alb *= mix(0.35, 1.0, smoothstep(0.0, 0.035 + ew, edge));
-        gN = n; inAlb = vec3(0.07, 0.065, 0.06);
-        inEm = vec3(1.0, 0.62, 0.32)*(0.04 + 0.6*uNight*step(55.0, vInfo.z));   // vInfo.z: each door's own 0..99, lit at night above 55
+        vec2 pane = vec2(floor(vWin.x*2.0), step(Hd*0.62, dv)*(1.0 - modern)) + dn;
+        vec3 tg = normalize(vec3(-n.z, 0.0, n.x));
+        gN = normalize(n + tg*(hash12(pane) - 0.5)*0.07 + vec3(0.0, 1.0, 0.0)*(hash12(pane + 7.1) - 0.5)*0.07);
+        float curtain = step(dn, 40.0)*(0.75 + 0.25*sin(du*31.0 + dn))*box(dv, 0.0, Hd*0.96, ew);
+        inAlb = mix(vec3(0.07, 0.065, 0.06)*(0.7 + 0.3*vWin.y), vec3(0.62, 0.6, 0.55)*(dn < 20.0 ? 1.0 : 0.85), curtain);
+        inEm = vec3(1.0, 0.62, 0.32)*(0.04 + 0.6*uNight*step(55.0, dn))*(1.0 + curtain);
       } else if (kind > 22.5){
         alb *= 0.85 + 0.3*vnoise(vec2(vW.x + vW.z, vW.y)*7.0);
       } else if (kind > 21.5){
@@ -762,7 +785,7 @@ const cityMat = new THREE.ShaderMaterial({
         sh = (sh*2.0 + shadowAt(vW + sa + sb, n) + shadowAt(vW + sa - sb, n) + shadowAt(vW - sa + sb, n) + shadowAt(vW - sa - sb, n))/6.0;
       }
       float ndl = max(dot(n, uSunDir), 0.0);
-      float ao = kind < 9.5 || kind > 12.5 ? mix(0.42, 1.0, smoothstep(0.0, 9.0, h)) : 1.0;
+      float ao = kind < 9.5 || kind > 12.5 && kind < 25.5 ? mix(0.42, 1.0, smoothstep(0.0, 9.0, h)) : 1.0;
       vec3 amb = mix(vec3(0.11,0.09,0.08), vec3(0.20,0.25,0.40), n.y*0.5+0.5);
       amb += vec3(0.14,0.09,0.05)*max(-n.y,0.0) + vec3(0.06,0.05,0.04)*(1.0-abs(n.y));
       amb = nightAmb(amb);
@@ -800,12 +823,29 @@ const railDepth = new THREE.ShaderMaterial({ extensions:{ derivatives:true }, si
   vertexShader:`attribute vec4 aWin; varying vec4 vWin; void main(){ vWin=aWin; gl_Position=projectionMatrix*viewMatrix*modelMatrix*vec4(position,1.0); }`,
   fragmentShader:RAIL_GLSL + `varying vec4 vWin; void main(){ if (railIron(vWin) < 0.5) discard; gl_FragColor=vec4(1.0); }` });
 
+// Lawns and parks (uGreen, painted in paintGround: red the lawns the city mows and OpenStreetMap's grass, green parks
+// and gardens): where the photo there is green, close up, blades, tufts and patches break up its blur. Each size fades
+// out before it would shimmer, so from the air nothing changes
+const GRASS_GLSL = `uniform sampler2D uGreen;
+  float grassAt(vec2 xz, vec2 uv){
+    vec3 ph = photo(xz); vec2 g = texture2D(uGreen, uv).rg;
+    return max(g.r, g.g)*smoothstep(0.0, 0.05, ph.g - max(ph.r, ph.b)*0.96);
+  }
+  vec3 grassDetail(vec3 alb, vec2 p, float a){
+    float fw = fwidth(p.x) + fwidth(p.y);
+    if (a < 0.01 || fw > 0.6) return alb;
+    float o1 = clamp(1.6 - fw*40.0, 0.0, 1.0), o2 = clamp(1.6 - fw*12.0, 0.0, 1.0), o3 = clamp(1.6 - fw*2.5, 0.0, 1.0);
+    float blades = (vnoise(p*vec2(41.0, 37.0)) - 0.5)*o1, tufts = (vnoise(p*9.0 + 3.7) - 0.5)*o2, patches = vnoise(p*0.9 - 1.3);
+    float k = 1.0 + 0.5*blades + 0.34*tufts + 0.16*(patches - 0.5)*o3;
+    vec3 hue = mix(vec3(1.06, 1.0, 0.78), vec3(0.92, 1.03, 1.06), patches);   // yellower and bluer patches
+    return mix(alb, alb*k*mix(vec3(1.0), hue, o3), a);
+  }`;
 const groundMat = new THREE.ShaderMaterial({
-  uniforms: Object.assign({ uMap:{value:null}, uAO:{value:null}, uB:{value:new THREE.Vector4()},
+  uniforms: Object.assign({ uMap:{value:null}, uAO:{value:null}, uGreen:{value:null}, uB:{value:new THREE.Vector4()},
     uPit:{value:[0,1,2].map(()=>new THREE.Vector4())}, uPitA:{value:[0,1,2].map(()=>new THREE.Vector2(1,0))} }, U),
   extensions:{ derivatives:true },
   vertexShader: VS_WORLD,
-  fragmentShader: COMMON + PHOTO + `uniform sampler2D uMap; uniform sampler2D uAO; uniform vec4 uB; varying vec3 vW;
+  fragmentShader: COMMON + PHOTO + GRASS_GLSL + `uniform sampler2D uMap; uniform sampler2D uAO; uniform vec4 uB; varying vec3 vW;
     uniform vec4 uPit[3]; uniform vec2 uPitA[3];   // the metro's stairwells: centre and half size, cos and sin of the angle
     void main(){
       // cut out here, not in uMap: at about a metre to the pixel its edges would show beside the walls
@@ -827,6 +867,7 @@ const groundMat = new THREE.ShaderMaterial({
         float stone = smoothstep(0.03, 0.14, d2 - d1);
         alb *= mix(1.0, (0.62 + 0.38*stone)*(0.85 + 0.3*id), paved*(1.0 - smoothstep(0.4, 1.0, fw)));
       }
+      alb = grassDetail(alb, vW.xz, grassAt(vW.xz, uv)*m.r*m.g);
       float ao = texture2D(uAO, uv).r;
       vec3 n = vec3(0.0,1.0,0.0);
       float sh = shadowAt(vW, n);
@@ -875,8 +916,8 @@ const NEAR_TREES = LITE ? [70, 110] : [150, 210];
 const TREE_GLSL = `uniform float uTime; uniform vec3 uEye; uniform vec2 uNear;
   float treeSeed(vec2 p){ return fract(sin(dot(p, vec2(12.9898,78.233)))*43758.5453); }
   // crown base as a share of the height, and where the trunk forks, in crown units below the crown's centre
-  float treeBase(float s){ return s<0.5 ? 0.30 : s<1.5 ? 0.28 : s<2.5 ? 0.26 : s<3.5 ? 0.14 : 0.34; }
-  float treeFork(float s){ return s<1.5 ? -0.6 : s<2.5 ? -0.85 : s<3.5 ? -0.9 : -0.55; }
+  float treeBase(float s){ return s<0.5 ? 0.30 : s<1.5 ? 0.28 : s<2.5 ? 0.26 : s<3.5 ? 0.14 : s<4.5 ? 0.34 : 0.0; }
+  float treeFork(float s){ return s<1.5 ? -0.6 : s<2.5 ? -0.85 : s<3.5 ? -0.9 : s<4.5 ? -0.55 : -1.0; }   // shape 5, a shrub: no trunk
   vec3 treeBark(float s){ return s<0.5 ? vec3(0.21,0.17,0.13) : s<1.5 ? vec3(0.36,0.33,0.26) : s<2.5 ? vec3(0.24,0.16,0.13) : s<3.5 ? vec3(0.74,0.72,0.67) : vec3(0.25,0.21,0.16); }
   float treeFade(vec3 foot, float h){ return clamp((distance(uEye, foot + vec3(0.0, h*0.5, 0.0)) - uNear.x)/(uNear.y - uNear.x), 0.0, 1.0); }
   // sway: a steady lean downwind plus two slow swings, growing with the square of the height above the foot
@@ -1613,12 +1654,17 @@ function decoMain(kind, year, floors, fh, wc, cx, cz, seed){
   if (iron) return (T, ax, az, ux, uz, nx, nz, L, lo, wc, Ls, out) => {
     const nc=Math.max(1, Math.floor((Ls-0.6)/3.1)); balc(ax, az, ux, uz, nx, nz, L, lo, nc, L/nc, [], out);
   };
-  if (kind===2 && year>=1930 && floors>=3) return (T, ax, az, ux, uz, nx, nz, L, lo, wc, Ls) => {
+  if (kind===2 && year>=1930 && floors>=3) return (T, ax, az, ux, uz, nx, nz, L, lo, wc, Ls, out) => {
     if (L<8) return;
     const nc=Math.max(1, Math.floor((Ls-0.6)/2.3)), cs=L/nc, NT=nearTileFor(ax+ux*L/2, az+uz*L/2), rail=hash(seed*7.3)<0.5 ? [40,44,48] : [150,160,166];
     const top=Math.min(floors-1, Math.floor(lo/fh)-1, 12);
+    // the shader's window there (by era, as in cityMat) becomes a glazed door in a dark frame (kind 24, modern)
+    const era=year<1940 ? 3 : year<1965 ? 4 : year<1990 ? 5 : 6, hw=era===4 ? 0.3 : era===6 ? 0.44 : 0.38, y1=era===4 ? 0.8 : era===6 ? 0.93 : 0.82;
     for (let ci=1; ci<nc; ci+=3) for (let fl=1; fl<=top; fl++){
       const uc=(ci+0.5)*cs, w=cs*0.55, y=GROUND+fl*fh;
+      { const ob=out ? out(uc-cs*0.5, uc+cs*0.5) : 0, dw=hw*cs+0.04, H=y1*fh+0.03, r=100+Math.floor(hash(seed*31.7+uc*0.37+fl*5.1)*100);
+        const D=(u,hh)=>NT.vert(ax+ux*u+nx*(ob+0.015), y+hh, az+uz*u+nz*(ob+0.015), nx,0,nz, [44,46,48], (u-uc+dw)/(2*dw),hh/H,2*dw,H, 24,seed,r);
+        const v0=D(uc-dw,0), v1=D(uc+dw,0), v2=D(uc+dw,H), v3=D(uc-dw,H); NT.tri(v0,v2,v1); NT.tri(v0,v3,v2); }
       const rr=prism(NT, ax, az, ux, uz, nx, nz, uc-w, uc+w, 1.3, y-0.18, y, [196,192,186], 19, 0, 3, 0);
       cap(NT, [rr], y, [170,166,160], 19, 0);
       const F=(u,o,yy)=>[ax+ux*u+nx*o, yy, az+uz*u+nz*o];
@@ -2006,6 +2052,7 @@ async function generate(){
   for (const b of spans) buildDeck(b);
   buildBoats();
   buildHouseboats();
+  buildHedges();
   for (const [k,T] of tiles){
     if (!T.n) continue;
     const g=T.mesh();
@@ -2038,6 +2085,7 @@ async function generate(){
 
   setLoad('Planting '+(city.trees.length/5).toLocaleString('en')+' trees', 0.8); await tick();
   buildTrees();
+  buildGrass();
 
   buildMovers();
   buildTraffic();
@@ -2053,6 +2101,50 @@ async function generate(){
   setLoad('Ready', 1);
 }
 
+// Hedges (city.hedges: the municipality's park plan and OpenStreetMap, heights from the laser scan where it shows them):
+// clipped walls of leaves along each line with rounded top edges (kind 26), mitred at the corners, solid in H2. The
+// greens are privet, hornbeam and yew, and a few beech hedges keep their brown leaves (by eye)
+const HEDGE=[[62,84,40],[54,76,36],[72,90,44],[42,60,34],[92,68,46]], HEDGE_W=[0.3,0.27,0.2,0.15,0.08];
+function buildHedges(){
+  const H=city.hedges; if (!H) return; let i=1;
+  for (let k=0;k<H[0];k++){
+    const h=H[i]/10, w=H[i+1]/10, n=H[i+2]; i+=3; const pts=[]; let x=0, z=0;
+    for (let j=0;j<n;j++){ x=j ? x+H[i] : H[i]; z=j ? z+H[i+1] : H[i+1]; i+=2; pts.push([x/10, z/10]); }
+    hedge(pts, h, w);
+  }
+}
+function hedge(raw, h, w){
+  // stations every 2.5 m or less, keeping the corners
+  const P=[raw[0]]; for (let j=1;j<raw.length;j++){ const a=raw[j-1], b=raw[j], L=Math.hypot(b[0]-a[0], b[1]-a[1]), m=Math.max(1, Math.ceil(L/2.5)); if (L<0.05) continue;
+    for (let s=1;s<=m;s++) P.push([a[0]+(b[0]-a[0])*s/m, a[1]+(b[1]-a[1])*s/m]); }
+  if (P.length<2) return;
+  const seed=hash(P[0][0]*0.37+P[0][1]*1.91); let u=hash(seed*7.7), c=HEDGE[0]; for (let j=0,t=0;j<HEDGE.length;j++){ t+=HEDGE_W[j]; if (u<=t){ c=HEDGE[j]; break; } }
+  c=shade(c, 0.9+0.2*hash(seed*3.3));
+  const T=tileFor(P[0][0], P[0][1]), r=Math.min(0.16, w*0.3), G=GROUND;
+  // the mitred offset at each station, the height wandering a few centimetres
+  const S=P.map((p,j)=>{
+    const a=P[Math.max(0,j-1)], b=P[Math.min(P.length-1,j+1)], q=P[j];
+    let n1=[-(q[1]-a[1]), q[0]-a[0]], n2=[-(b[1]-q[1]), b[0]-q[0]]; const l1=Math.hypot(...n1)||1, l2=Math.hypot(...n2)||1;
+    n1=[n1[0]/l1, n1[1]/l1]; n2=[n2[0]/l2, n2[1]/l2]; if (j===0) n1=n2; if (j===P.length-1) n2=n1;
+    let m=[n1[0]+n2[0], n1[1]+n2[1]]; const ml=Math.hypot(...m)||1; m=[m[0]/ml, m[1]/ml];
+    const k=Math.min(2, 1/Math.max(0.3, m[0]*n1[0]+m[1]*n1[1]))*w/2, hh=h*(0.97+0.06*hash(q[0]*1.7+q[1]*0.3));
+    const at=(o,y)=>[q[0]+m[0]*k*o, G+y, q[1]+m[1]*k*o];
+    return [at(1,0), at(1,hh-r), at(1-2*r/w,hh), at(-1+2*r/w,hh), at(-1,hh-r), at(-1,0), m];
+  });
+  for (let j=1;j<S.length;j++){
+    const A=S[j-1], B=S[j], m=A[6], up=[0,1,0];
+    const want=[[m[0],0,m[1]],[m[0],1,m[1]],up,[-m[0],1,-m[1]],[-m[0],0,-m[1]]];
+    for (let f=0;f<5;f++) quad(T, [A[f],B[f],B[f+1],A[f+1]], want[f], c, 26, seed);
+    // solid, at least 1.8 m across so the 2 m grid can't let it slip between cells
+    const hw=Math.max(w/2, 0.9), pa=P[j-1], pb=P[j], ma=A[6], mb=B[6], v=Math.round((G+h)*10);
+    rasterFill([[pa[0]+ma[0]*hw, pa[1]+ma[1]*hw, pb[0]+mb[0]*hw, pb[1]+mb[1]*hw, pb[0]-mb[0]*hw, pb[1]-mb[1]*hw, pa[0]-ma[0]*hw, pa[1]-ma[1]*hw]], jj=>{ if (v>H2[jj]) H2[jj]=v; });
+  }
+  // the ends
+  for (const E of [S[0], S[S.length-1]]){
+    const d=E===S[0] ? [P[0][0]-P[1][0], P[0][1]-P[1][1]] : [P[P.length-1][0]-P[P.length-2][0], P[P.length-1][1]-P[P.length-2][1]], dl=Math.hypot(...d)||1, want=[d[0]/dl,0,d[1]/dl];
+    quad(T, [E[0],E[1],E[4],E[5]], want, c, 26, seed); quad(T, [E[1],E[2],E[3],E[4]], want, c, 26, seed);
+  }
+}
 // Deck, fascias, parapets and piers for one bridge. Harbour spans are steel, canal bridges granite.
 function quad(T, P, want, c, kind, seed){
   const n=faceN(P[0][0],P[0][1],P[0][2], P[1][0],P[1][1],P[1][2], P[2][0],P[2][1],P[2][2]);
@@ -6273,6 +6365,15 @@ function paintGround(waterRings){
   ctx.fill(path([[GEF.pool]]));   // the Gefion Fountain's lower pool lies below the street
   ctx.globalCompositeOperation='source-over';
   const tex = new THREE.CanvasTexture(cv); tex.flipY=false; tex.anisotropy=Math.min(8, renderer.capabilities.getMaxAnisotropy());
+  // the grass mask (GRASS_GLSL): lawns red, parks and gardens green, each outline filled on its own (its holes even-odd)
+  const gv=document.createElement('canvas'); gv.width=S; gv.height=S; const gc=gv.getContext('2d');
+  gc.fillStyle='#000'; gc.fillRect(0,0,S,S); gc.globalCompositeOperation='lighter';
+  for (const [list, col] of [[city.lawns, '#f00'], [city.parks, '#0f0']]) if (list){ gc.fillStyle=col; for (const poly of decodeList(list)) gc.fill(path([poly]), 'evenodd'); }
+  const greenTex = new THREE.CanvasTexture(gv); greenTex.flipY=false;
+  // and a copy at the grass patches' 4 m, for finding the patches with any grass in them (buildGrass)
+  { const mw=Math.ceil(W/GP), mh=Math.ceil(D/GP), sv=document.createElement('canvas'); sv.width=mw; sv.height=mh; const sc=sv.getContext('2d');
+    sc.drawImage(gv, 0, 0, mw, mh); const px=sc.getImageData(0,0,mw,mh).data; GRASS.mask=new Uint8Array(mw*mh); GRASS.mw=mw; GRASS.mh=mh;
+    for (let k=0;k<mw*mh;k++) GRASS.mask[k]=px[k*4]>6 || px[k*4+1]>6 ? 1 : 0; }
   // contact shadow around building footprints
   const A = 1024, av=document.createElement('canvas'); av.width=A; av.height=A; const ac=av.getContext('2d');
   ac.fillStyle='#fff'; ac.fillRect(0,0,A,A);
@@ -6281,7 +6382,7 @@ function paintGround(waterRings){
   while (i<B.length){ const [rings, ni]=decodeRings(B, i+10); i=ni; const r=rings[0]; for (let j=0;j<r.length;j+=2){ const X=(r[j]-bounds[0])*sx*k, Y=(r[j+1]-bounds[1])*sz*k; if (j===0) bp.moveTo(X,Y); else bp.lineTo(X,Y); } bp.closePath(); }
   ac.fill(bp);
   const aoTex = new THREE.CanvasTexture(av); aoTex.flipY=false;
-  groundMat.uniforms.uMap.value=tex; groundMat.uniforms.uAO.value=aoTex;
+  groundMat.uniforms.uMap.value=tex; groundMat.uniforms.uAO.value=aoTex; groundMat.uniforms.uGreen.value=greenTex;
   groundMat.uniforms.uB.value.set(bounds[0],bounds[1],bounds[2],bounds[3]);
   // one ground plane per photo tile, sharing the tile's streamed texture with its buildings
   groundMesh = new THREE.Group(); scene.add(groundMesh);
@@ -6306,6 +6407,9 @@ const TREE_SHAPES=[
   { n:11, size:0.46, rho:0.68, lo:-0.45, hi:0.70, core:1.2, fork:-0.85, tint:[[0.31,0.36,0.13],[0.62,0.36,0.12],[0.50,0.24,0.12],[0.44,0.44,0.14],[0.58,0.30,0.14]], w:[0.25,0.2,0.2,0.2,0.15] },    // cherry, apple, rowan
   { n:14, size:0.55, rho:0.34, lo:-0.85, hi:0.85, core:0,   fork:-0.9,  tint:[[0.44,0.44,0.14],[0.56,0.48,0.15],[0.31,0.38,0.12],[0.50,0.46,0.16]], w:[0.3,0.3,0.2,0.2] },                       // birch, poplar
   { n:12, size:0.34, rho:0.78, lo:-0.45, hi:0.70, core:0.6, fork:-0.55, tint:[[0.36,0.40,0.14],[0.40,0.42,0.16],[0.27,0.36,0.13],[0.48,0.46,0.16]], w:[0.3,0.3,0.2,0.2] },                       // robinia, willow
+  // shrubs (city.shrubs): a low dome of clumps from the ground up, no trunk; privet, snowberry, hawthorn, yew and
+  // rhododendron greens, a few turning (by eye)
+  { n:8,  size:0.5,  rho:0.62, lo:-0.7,  hi:0.45, core:1.1, fork:-1.0,  tint:[[0.25,0.34,0.14],[0.20,0.29,0.13],[0.31,0.37,0.17],[0.16,0.23,0.11],[0.42,0.31,0.12],[0.37,0.39,0.15]], w:[0.25,0.2,0.2,0.15,0.1,0.1] },
 ];
 // One template per shape and variant: tapered trunk, a limb to each clump with a twig off it, and jittered leaf balls.
 function treeTemplate(si, variant){
@@ -6320,7 +6424,8 @@ function treeTemplate(si, variant){
       const j=(i+1)%m; I.push(o+i*2, o+i*2+1, o+j*2+1, o+i*2, o+j*2+1, o+j*2);
     }
   };
-  tube([0,0,0],[0,0.55,0],1.3,1.0,0,7); tube([0,0.55,0],[0,1,0],1.0,0.8,0,7);
+  const shrub=si===5;
+  if (!shrub){ tube([0,0,0],[0,0.55,0],1.3,1.0,0,7); tube([0,0.55,0],[0,1,0],1.0,0.8,0,7); }
   const clumps=[];
   for (let i=0;i<S.n;i++){
     const u=S.lo+(S.hi-S.lo)*(i+0.5)/S.n+(rnd()-0.5)*0.15, th=i*2.39996+rnd()*0.6;
@@ -6331,7 +6436,7 @@ function treeTemplate(si, variant){
   if (S.core) clumps.push([[0,0.05,0], S.size*S.core]);
   const fork=[0,S.fork,0];
   for (const [c] of clumps){
-    if (Math.hypot(c[0],c[2])<0.05) continue;
+    if (shrub || Math.hypot(c[0],c[2])<0.05) continue;
     const e=[c[0]*0.85, c[1]*0.85+0.1*0.15, c[2]*0.85]; tube(fork, e, 0.55, 0.22, 1, 5);
     const m=[fork[0]+(e[0]-fork[0])*0.55, fork[1]+(e[1]-fork[1])*0.55, fork[2]+(e[2]-fork[2])*0.55], tw=rnd()*6.28;
     tube(m, [m[0]+Math.cos(tw)*0.3, m[1]+0.25, m[2]+Math.sin(tw)*0.3], 0.28, 0.1, 1, 4);
@@ -6350,6 +6455,81 @@ function treeTemplate(si, variant){
   g.setAttribute('position', new THREE.Float32BufferAttribute(P,3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(N,3));
   g.setAttribute('aC', new THREE.Float32BufferAttribute(C,3)); g.setAttribute('aKind', new THREE.Float32BufferAttribute(K,1));
   g.setIndex(I); return g;
+}
+// Grass close up (not in lite): tufts of three crossing upright cards whose blades the shader cuts out, on a grid of
+// 4 m patches in view wherever the ground's grass mask has any, within GR of a camera no higher than 16 m
+// over the street. The blades grow out of the ground as the camera nears, so they don't pop in, and take the ground's
+// own colour and light, so they blend into it. The blades are modelled (13 cm at most), not measured
+const GP=4, GR=34, GRASS={ mesh:null, geo:null, cap:0, mask:null, mw:0, mh:0 };
+const grassMat = new THREE.ShaderMaterial({
+  uniforms: null, side:THREE.DoubleSide, extensions:{ derivatives:true },
+  vertexShader:`attribute vec3 aFin; attribute vec2 aPatch; uniform vec3 uEye; uniform float uTime;
+    varying vec3 vW; varying vec3 vFin; varying float vH;
+    void main(){
+      vec3 p = position + vec3(aPatch.x, 0.0, aPatch.y);
+      float H = 0.13*(1.0 - smoothstep(${GR-14}.0, ${GR}.0, distance(uEye.xz, p.xz)));
+      vec3 wp = vec3(p.x, ${GROUND.toFixed(1)} + p.y*H, p.z);
+      wp.xz += p.y*H*0.3*vec2(sin(uTime*1.7 + p.x*0.8 + p.z*0.3), 0.5*cos(uTime*1.3 + p.z*0.9 - p.x*0.2));   // the tips sway
+      vW = wp; vFin = aFin; vH = H;
+      gl_Position = projectionMatrix*viewMatrix*vec4(wp, 1.0);
+    }`,
+  fragmentShader: COMMON + PHOTO + GRASS_GLSL + `uniform sampler2D uMap; uniform sampler2D uAO; uniform vec4 uB; varying vec3 vW; varying vec3 vFin; varying float vH;
+    void main(){
+      if (vH < 0.004) discard;
+      // blades every 2.2 cm along the card, each its own height and lean, tapering to a point; the tuft is tallest in
+      // the middle, so from above it reads as a clump rather than a line
+      float sd = fract(vFin.z), y = vFin.y, q = vFin.x*floor(vFin.z)*0.001/0.022, id = floor(q), f = fract(q) - 0.5, e = vFin.x*2.0 - 1.0;
+      float r = hash12(vec2(id, sd*97.0)), hb = (0.45 + 0.55*r)*(1.0 - 0.75*e*e), lean = (hash12(vec2(id + 3.1, sd*53.0)) - 0.5)*0.9 - e*0.5;
+      if (y > hb || abs(f - lean*y) > 0.42*(1.0 - y/hb)) discard;
+      vec2 uv = (vW.xz - uB.xy)/(uB.zw - uB.xy);
+      vec4 m = texture2D(uMap, uv);
+      if (m.a < 0.5 || grassAt(vW.xz, uv)*m.r*m.g < 0.5) discard;
+      // the ground's colour and light (groundMat), darker at the foot of each blade and lighter at its tip
+      vec3 alb = photo(vW.xz)*vec3(0.74,0.69,0.64)*(0.85 + 0.6*y/hb)*(0.88 + 0.24*r);
+      float ao = texture2D(uAO, uv).r, sh = shadowAt(vW, vec3(0.0, 1.0, 0.0));
+      vec3 col = alb*(nightAmb(vec3(0.66,0.66,0.72))*(0.75+0.25*ao) + vec3(1.0,0.82,0.62)*0.42*sh*dayK());
+      col += alb*vec3(1.0,0.66,0.34)*(1.0 - m.b)*(0.12 + 1.9*uNight);
+      gl_FragColor = vec4(applyFog(col, vW), 1.0);
+    }`
+});
+function buildGrass(){
+  if (LITE || !GRASS.mask) return;
+  let rs=7; const rnd=()=>{ rs=(rs*16807)%2147483647; return (rs-1)/2147483646; };
+  const P=[], F=[], I=[];
+  const NT=15;   // tufts a side: 14 to the square metre, overlapping into one turf
+  for (let iz=0; iz<NT; iz++) for (let ix=0; ix<NT; ix++){
+    const cx=(ix+rnd())*GP/NT, cz=(iz+rnd())*GP/NT, a0=rnd()*Math.PI, L=0.26+0.16*rnd(), seed=rnd();
+    // aFin: across the fin 0..1, up 0..1, and the fin's length in mm plus a seed in the fraction
+    for (let f=0; f<3; f++){ const a=a0+f*Math.PI/3, dx=Math.cos(a)*L/2, dz=Math.sin(a)*L/2, o=P.length/3;
+      for (const [sd,v] of [[-1,0],[1,0],[1,1],[-1,1]]){ P.push(cx+dx*sd, v, cz+dz*sd); F.push((sd+1)/2, v, Math.round(L*1000)+(seed*0.7+f*0.1)); }
+      I.push(o,o+1,o+2, o,o+2,o+3); }
+  }
+  const g=new THREE.InstancedBufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(P,3)); g.setAttribute('aFin', new THREE.Float32BufferAttribute(F,3)); g.setIndex(I);
+  GRASS.cap=256; g.setAttribute('aPatch', new THREE.InstancedBufferAttribute(new Float32Array(GRASS.cap*2),2)); g.instanceCount=0;
+  g.boundingSphere=new THREE.Sphere(new V3(), 1e5);
+  grassMat.uniforms=Object.assign({}, groundMat.uniforms, { uTex:{value:null}, uTexB:{value:new THREE.Vector4(0,0,1,1)}, uTexOn:{value:0} });
+  GRASS.geo=g; GRASS.mesh=new THREE.Mesh(g, grassMat); GRASS.mesh.frustumCulled=false; GRASS.mesh.visible=false; scene.add(GRASS.mesh);
+}
+// the patches in view, every frame (a few hundred cells to look at)
+const _gfr=new THREE.Frustum(), _gm=new THREE.Matrix4(), _gs=new THREE.Sphere(new V3(), GP*0.75);
+function updateGrass(){
+  if (!GRASS.mesh) return;
+  const cp=camera.position, low=cp.y < GROUND+16 && !GRASS.off;
+  GRASS.mesh.visible=low; if (!low) return;
+  camera.updateMatrixWorld(); _gfr.setFromProjectionMatrix(_gm.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
+  const R=GR+GP, i0=Math.max(0,Math.floor((cp.x-R-bounds[0])/GP)), i1=Math.min(GRASS.mw-1,Math.floor((cp.x+R-bounds[0])/GP));
+  const j0=Math.max(0,Math.floor((cp.z-R-bounds[1])/GP)), j1=Math.min(GRASS.mh-1,Math.floor((cp.z+R-bounds[1])/GP)), L=[];
+  for (let j=j0;j<=j1;j++) for (let i=i0;i<=i1;i++){
+    if (!GRASS.mask[j*GRASS.mw+i]) continue;
+    const x=bounds[0]+i*GP, z=bounds[1]+j*GP, dx=x+GP/2-cp.x, dz=z+GP/2-cp.z;
+    if (dx*dx+dz*dz > R*R) continue;
+    _gs.center.set(x+GP/2, GROUND+0.1, z+GP/2); if (!_gfr.intersectsSphere(_gs)) continue;
+    L.push(x, z);
+  }
+  const n=L.length/2, g=GRASS.geo;
+  if (n>GRASS.cap){ GRASS.cap=Math.ceil(n*1.5); g.setAttribute('aPatch', new THREE.InstancedBufferAttribute(new Float32Array(GRASS.cap*2),2)); }
+  g.attributes.aPatch.array.set(L); g.attributes.aPatch.needsUpdate=true; g.instanceCount=n;
 }
 const TREES={ n:0, x:null, z:null, h:null, r:null, a:null, t:null, grid:new Map(), near:[], last:new V3(1e9,0,0), lastYaw:0 };
 const TREE_CELL=40, treeKey=(x,z)=>Math.floor(x/TREE_CELL)*8192+Math.floor(z/TREE_CELL);
@@ -6370,7 +6550,7 @@ function buildTrees(){
     const key=Math.floor((x-bounds[0])/TILE)+','+Math.floor((z-bounds[1])/TILE);
     let g=groups.get(key); if (!g){ g={ a:[], t:[], x:0, z:0, n:0 }; groups.set(key,g); }
     const S=TREE_SHAPES[k]; let u=hash(x*0.37+z*1.91), c=S.tint[0]; for (let j=0,s=0;j<S.w.length;j++){ s+=S.w[j]; if (u<=s){ c=S.tint[j]; break; } }
-    const b=0.85+hash(x+z)*0.3, a=[x,z,h,Math.max(r, 1.2)], t=[c[0]*b,c[1]*b,c[2]*b,k];
+    const b=0.85+hash(x+z)*0.3, a=[x,z,h,Math.max(r, k===5 ? 0.6 : 1.2)], t=[c[0]*b,c[1]*b,c[2]*b,k];
     g.a.push(...a); g.t.push(...t); g.x+=x; g.z+=z; g.n++; all.push(a,t);
   };
   for (let i=0;i<T.length;i+=5){
@@ -6379,6 +6559,7 @@ function buildTrees(){
     addTree(x, z, h, r, T[i+4]);
   }
   for (const [x,z,h,r] of NYT.trees) addTree(x, z, h, r, 0);
+  const SB=city.shrubs||[]; for (let i=0;i<SB.length;i+=4) addTree(SB[i]/10, SB[i+1]/10, SB[i+2]/10, SB[i+3]/10, 5);
   for (const [k,g] of groups){
     const geo=new THREE.InstancedBufferGeometry();
     for (const n in base) geo.setAttribute(n, base[n]);
@@ -6811,7 +6992,7 @@ function updateShadows(){
 
 function render(){
   camera.updateMatrixWorld();
-  U.uEye.value.copy(camera.position); updateNearTrees();
+  U.uEye.value.copy(camera.position); updateNearTrees(); updateGrass();
   updateShadows();
   updateReflCam();
   water.visible=false; dust.visible=false;
@@ -7422,7 +7603,7 @@ if (location.hash==='#debug') window.__dbg = { U, cascades, scene, shadowScene, 
   // drop the glider into free flight at p heading along yaw, e.g. to try a bridge
   place(p, yaw){ state='play'; P.done=false; P.pos.set(p[0],p[1],p[2]); P.prev.copy(P.pos); P.yaw=yaw; P.pitch=0; P.turn=0; P.roll=0; P.speed=BASE; P.cruise=BASE; P.grace=0;
     P.fwd.set(Math.sin(yaw),0,Math.cos(yaw)); P.camPos.copy(P.fwd).multiplyScalar(-5.2).add(P.pos); P.camPos.y+=1.5; resetTrails(); },
-  look(p, t, fov){ state='still'; ['hud','brand','cta','caption','sound','credits','result'].forEach(id=>show(id,false)); barsCur=0; camera.up.set(0,1,0); camera.position.set(p[0],p[1],p[2]); camera.lookAt(t[0],t[1],t[2]); camera.fov=fov||50; camera.updateProjectionMatrix(); frame(1/60, true); } };
+  GRASS, look(p, t, fov){ state='still'; ['hud','brand','cta','caption','sound','credits','result'].forEach(id=>show(id,false)); barsCur=0; camera.up.set(0,1,0); camera.position.set(p[0],p[1],p[2]); camera.lookAt(t[0],t[1],t[2]); camera.fov=fov||50; camera.updateProjectionMatrix(); frame(1/60, true); } };
 if (location.hash==='#debug') window.__step = (sec) => { const n=Math.round(sec*60); for (let i=0;i<n;i++) frame(1/60, i===n-1); return { state, shot:SHOTS[S.i].id, t:S.t.toFixed(2), s:Math.round(AP.s) }; };
 function frame(dt, draw){
   T+=dt; U.uTime.value=T; compMat.uniforms.uTime.value=T;

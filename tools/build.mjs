@@ -368,7 +368,7 @@ console.log('landmark parts', lms.length);
 /* ------------------------------------------------------------ real roofs from Danmarks Hoejdemodel */
 // Optional: needs tools/raw/dk/ndsm.* from fetch_dk.py + mosaic_dk.py. Without it every roof stays procedural.
 const DK = path.join(RAW, 'dk');
-let roofs = null;
+let roofs = null, NDSM = null;   // NDSM: the laser scan's height above the terrain, also read for hedges and shrubs
 function triRaster(A, B, C, fn){ // 1 m cells whose centre lies in triangle ABC ([x,z,h]); fn(index, height)
   const d=(B[1]-C[1])*(A[0]-C[0])+(C[0]-B[0])*(A[1]-C[1]); if (Math.abs(d)<1e-9) return;
   const x0=Math.max(0,Math.floor(Math.min(A[0],B[0],C[0])-RX0)), x1=Math.min(RW-1,Math.ceil(Math.max(A[0],B[0],C[0])-RX0));
@@ -381,7 +381,7 @@ function triRaster(A, B, C, fn){ // 1 m cells whose centre lies in triangle ABC 
 }
 if (fs.existsSync(path.join(DK, 'ndsm.json'))){
   roofOpts.tol = 0.8;
-  const G = loadNdsm(DK, ORIGIN);
+  const G = loadNdsm(DK, ORIGIN); NDSM = G;
   const LM = new Uint8Array(RW*RH); for (const l of lms) fillPoly([l.r], i=>{ LM[i]=1; });
   for (const h of HAND){ const n=48, c=[]; for (let k=0;k<n;k++){ const a=k/n*Math.PI*2; c.push([h.x+Math.cos(a)*h.skip, h.z+Math.sin(a)*h.skip]); } fillPoly([c], i=>{ LM[i]=1; }); }
   // The Opera's roof is one flat slab that runs some 30 m out over the quay: fit a rectangle to the laser cells at roof
@@ -752,6 +752,89 @@ for (const f of load('automatisk_detekterede_traeer_kk_beta').features){
 }
 console.log('trees', trees.length, 'shape from the register tree under it', how[0], 'from register trees within 40 m', how[1], 'guessed', how[2], 'by shape', kinds.join(' '));
 
+/* ------------------------------------------------------------ greenery */
+// Hedges, shrubs and lawns. Københavns Kommune's park maintenance plan (driftsplan: dp_haek, dp_bevoksninger,
+// dp_pur_formkl_buske, dp_graes) covers the municipality's own parks and verges; OpenStreetMap adds the rest (the
+// state's gardens, courtyards, private hedges). Heights come from the laser scan's height above the terrain where it
+// shows the plant itself, else from the kind of plant (modelled, not measured).
+const ndAt=(x,z)=>{ if (!NDSM) return NaN; const c=Math.floor((x-NDSM.x0)/NDSM.res), r=Math.floor((z-NDSM.z0)/NDSM.res);
+  return c<0||r<0||c>=NDSM.w||r>=NDSM.h ? NaN : NDSM.a[r*NDSM.w+c]/100; };
+const nytIn=(x,z)=>{ const dx=x-135.5, dz=z+52.85, u=-0.36063*dx+0.93271*dz, w=0.93271*dx+0.36063*dz; return Math.hypot(u/62, w/50)<1; };  // built by hand
+const q=(a,f)=>{ const b=a.filter(v=>v===v).sort((x,y)=>x-y); return b.length ? b[Math.min(b.length-1, Math.floor(b.length*f))] : NaN; };
+const optLoad=n=>fs.existsSync(path.join(RAW, n+'.json')) ? load(n) : null;
+const dpH=optLoad('dp_haek'), dpB=optLoad('dp_bevoksninger'), dpP=optLoad('dp_pur_formkl_buske'), dpG=optLoad('dp_graes'), osmG=optLoad('osm_green');
+const polysOf=g=>!g ? [] : g.type==='MultiPolygon' ? g.coordinates : g.type==='Polygon' ? [g.coordinates] : [];
+const ringW=r=>r.map(p=>toW(p[0],p[1]));
+// hedges: [x,z] polylines, a height and a width each
+const hedges=[], hedgeSeg=[];
+const measure=(pts)=>{ const hs=[]; for (let i=1;i<pts.length;i++){ const A=pts[i-1], B=pts[i], L=Math.hypot(B[0]-A[0],B[1]-A[1]); if (!L) continue;
+    const ux=(B[0]-A[0])/L, uz=(B[1]-A[1])/L; for (let s=0;s<L;s+=0.5){ let m=-9; for (let o=-0.8;o<=0.8;o+=0.4) m=Math.max(m, ndAt(A[0]+ux*s-uz*o, A[1]+uz*s+ux*o)); hs.push(m); } }
+  return q(hs, 0.25); };   // the lower quarter: hedges run under trees, whose crowns the scan sees instead
+const addHedge=(pts, def, tagH)=>{
+  pts=pts.filter(p=>inB(p[0],p[1])); if (pts.length<2) return;
+  const m=measure(pts), h=m>=0.4 && m<=2.6 ? m : tagH>0 && tagH<4 ? tagH : def, w=Math.min(1.2, Math.max(0.4, 0.35+h*0.4));
+  hedges.push([pts, h, w]); for (let i=1;i<pts.length;i++) hedgeSeg.push([pts[i-1], pts[i]]);
+};
+let hedgeHow=[0,0];
+if (dpH) for (const f of dpH.features){ const P=f.properties; if (!f.geometry || P.stednavn==='Kongens Nytorv') continue;
+  for (const l of f.geometry.type==='MultiLineString' ? f.geometry.coordinates : [f.geometry.coordinates]){ const pts=ringW(l); if (pts.some(p=>nytIn(...p))) continue; addHedge(pts, P.element==='Prydhæk' ? 0.6 : 1.2, +P.hoejde_m); hedgeHow[0]++; } }
+const nearMunicipal=p=>hedgeSeg.some(([a,b])=>Math.abs(a[0]-p[0])<40 && Math.abs(a[1]-p[1])<40 && segDist(p,a,b)<2);
+if (osmG) for (const e of osmG.elements){ const t=e.tags||{}; if (t.barrier!=='hedge' || !e.geometry) continue;
+  // split where it runs along a municipal hedge already drawn, or through a building
+  let run=[]; const flush=()=>{ if (run.length>1){ addHedge(run, 1.2, parseFloat(t.height)); hedgeHow[1]++; } run=[]; };
+  const pts=e.geometry.map(g=>llW(g.lon,g.lat)), dense=[];
+  for (let i=0;i<pts.length;i++){ if (i){ const A=pts[i-1], B=pts[i], n=Math.ceil(Math.hypot(B[0]-A[0],B[1]-A[1])/2); for (let k=1;k<n;k++) dense.push([A[0]+(B[0]-A[0])*k/n, A[1]+(B[1]-A[1])*k/n]); } dense.push(pts[i]); }
+  for (const p of dense){ if (nearMunicipal(p) || hrAt(p[0],p[1])>0 || nytIn(p[0],p[1])) flush(); else run.push(p); } flush();
+}
+// shrubs: points filling the beds and thickets, each with the scan's height there; under tree crowns an understorey
+// of 1.6-2.6 m (modelled), sparser
+const shrubs=[]; let shrubHow=[0,0,0];
+const fillShrubs=(rings, cell, wood, low)=>{
+  let x0=Infinity, x1=-Infinity, z0=Infinity, z1=-Infinity; for (const p of rings[0]){ x0=Math.min(x0,p[0]); x1=Math.max(x1,p[0]); z0=Math.min(z0,p[1]); z1=Math.max(z1,p[1]); }
+  const inside=(x,z)=>{ let c=false; for (const r of rings) for (let i=0,j=r.length-1;i<r.length;j=i++){ const a=r[i], b=r[j]; if ((a[1]>z)!==(b[1]>z) && x<(b[0]-a[0])*(z-a[1])/(b[1]-a[1])+a[0]) c=!c; } return c; };
+  for (let z=Math.floor(z0/cell)*cell; z<z1; z+=cell) for (let x=Math.floor(x0/cell)*cell; x<x1; x+=cell){
+    const px=x+cell*(0.2+0.6*hash(x*0.71+z*1.37)), pz=z+cell*(0.2+0.6*hash(x*1.93-z*0.53));
+    if (!inB(px,pz) || !inside(px,pz) || hrAt(px,pz)>0 || watAt(px,pz) || nytIn(px,pz)) continue;
+    const hs=[]; for (let a=-0.4;a<=0.4;a+=0.4) for (let b=-0.4;b<=0.4;b+=0.4) hs.push(ndAt(px+a,pz+b));
+    let h=q(hs, 0.5), how=0;
+    if (!(h===h)) continue;
+    if (h>4.5){ if (!wood || hash(px*3.1+pz*0.7)<0.4) continue; h=1.6+hash(px*0.3+pz*2.9); how=1; }
+    else if (h<0.35){ if (!low) continue; h=0.5; how=2; }
+    else h=Math.max(h, 0.5);
+    const r=Math.min(2.2, Math.max(0.6, cell*0.62, h*0.55));
+    shrubs.push([px, pz, Math.min(h, 4.5), r]); shrubHow[how]++;
+  }
+};
+const shrubPoly=(g, cell, wood, low)=>{ for (const poly of polysOf(g)){ const rings=poly.map(ringW); if (rings[0].length>2) fillShrubs(rings, cell, wood, low); } };
+if (dpB) for (const f of dpB.features){ const e=f.properties.under_element, wood=/Park|Landskab/.test(e);
+  shrubPoly(f.geometry, wood ? 3.2 : 2.2, wood, e==='Bunddækkende buske'); }
+if (dpP) for (const f of dpP.features) shrubPoly(f.geometry, 1.8, false, true);
+if (osmG){ const ringsOf=e=>e.type==='way' && e.geometry ? [e.geometry] : e.type==='relation' && e.members ? joinOuter(e.members) : [];
+  for (const e of osmG.elements){ const t=e.tags||{}; if (t.natural!=='scrub') continue;
+    for (const g of ringsOf(e)){ const r=g.map(p=>llW(p.lon,p.lat)); if (r.length>3) fillShrubs([r], 2.6, true, false); } } }
+// lawns (1) and parks or gardens (2, grass only where the photo is green): outlines for the ground's grass mask
+const lawns=[], parks=[];
+if (dpG) for (const f of dpG.features) for (const poly of polysOf(f.geometry)){ const rings=poly.map(r=>cleanRing(ringW(r), 0.3)).filter(Boolean); if (rings.length && Math.abs(area(rings[0]))>4) lawns.push(rings); }
+if (osmG){ const ringsOf=e=>e.type==='way' && e.geometry ? [e.geometry] : e.type==='relation' && e.members ? joinOuter(e.members) : [];
+  for (const e of osmG.elements){ const t=e.tags||{}, L=t.landuse==='grass', P=/^(park|garden)$/.test(t.leisure||'');
+    if (!L && !P) continue;
+    for (const g of ringsOf(e)){ const r=cleanRing(g.map(p=>llW(p.lon,p.lat)), 0.3); if (r && Math.abs(area(r))>4) (L ? lawns : parks).push([r]); } } }
+// parked cars, bikes and café tables placed earlier along the kerbs must not stand in a hedge (OSM's hedges run
+// beside car parks and pavements): drop those within reach of one
+{ const HGr=new Map(), gk=(x,z)=>Math.floor(x/8)*100000+Math.floor(z/8), allH=[];
+  for (const [pts] of hedges) for (let k=1;k<pts.length;k++) allH.push([pts[k-1], pts[k]]);
+  allH.forEach((sg,si)=>{ const [a,b]=sg, n=Math.ceil(Math.hypot(b[0]-a[0],b[1]-a[1])/4)+1;
+    for (let k=0;k<=n;k++){ const x=a[0]+(b[0]-a[0])*k/n, z=a[1]+(b[1]-a[1])*k/n; for (let dx=-1;dx<=1;dx++) for (let dz=-1;dz<=1;dz++){ const key=gk(x+dx*8,z+dz*8); if (!HGr.has(key)) HGr.set(key,new Set()); HGr.get(key).add(si); } } });
+  const inHedge=(x,z,r)=>{ for (const si of HGr.get(gk(x,z))||[]) if (segDist([x,z], allH[si][0], allH[si][1])<r) return true; return false; };
+  const n0=[cars.length, bikes.length, cafes.length];
+  // tested at the middle and both ends (half length e along its heading c[2]), r out from the hedge's line
+  const hits=(c, e, r)=>[-1,0,1].some(k=>inHedge(c[0]+Math.cos(c[2])*e*k, c[1]+Math.sin(c[2])*e*k, r));
+  for (const [list, e, r] of [[cars, 1.9, 1.3], [bikes, 0.8, 0.7], [cafes, 0, 1.6]]){ const keep=list.filter(c=>!hits(c, e, r)); list.length=0; list.push(...keep); }
+  console.log('clear of hedges: parked cars', n0[0]-cars.length, 'bikes', n0[1]-bikes.length, 'cafes', n0[2]-cafes.length, 'dropped');
+}
+console.log('hedges', hedges.length, `(${hedgeHow[0]} municipal, ${hedgeHow[1]} from OSM pieces)`, Math.round(hedges.reduce((s,[p])=>{ let L=0; for (let i=1;i<p.length;i++) L+=Math.hypot(p[i][0]-p[i-1][0],p[i][1]-p[i-1][1]); return s+L; },0)), 'm;',
+  'shrubs', shrubs.length, `(measured ${shrubHow[0]}, understorey ${shrubHow[1]}, ground cover ${shrubHow[2]})`, 'lawns', lawns.length, 'parks', parks.length);
+
 /* ------------------------------------------------------------ encode */
 const dm = v => Math.round(v*10);
 function encRings(out, rings){ out.push(rings.length); for (const r of rings){ out.push(r.length); let px=0, pz=0; r.forEach((p,i)=>{ const x=dm(p[0]), z=dm(p[1]); out.push(i?x-px:x, i?z-pz:z); px=x; pz=z; }); } }
@@ -761,10 +844,13 @@ const encList = list => { const o=[list.length]; for (const rings of list) encRi
 const SP=[spans.length]; for (const b of spans){ SP.push(dm(b.c[0]), dm(b.c[1]), Math.round(b.u[0]*1e4), Math.round(b.u[1]*1e4), dm(b.pa), dm(b.pb), dm(b.wa), dm(b.wb), dm(b.clear), dm(b.thick), b.piers.length, ...b.piers.map(dm)); encRings(SP, [b.r]); }
 const LP=[lamps.length]; for (const l of lamps) LP.push(...l.map(dm));
 const TR=[]; for (const t of trees) TR.push(dm(t[0]), dm(t[1]), dm(t[2]), dm(t[3]), t[4]);   // x, z, height, crown radius, shape
+const SH=[]; for (const t of shrubs) SH.push(dm(t[0]), dm(t[1]), dm(t[2]), dm(t[3]));          // x, z, height, radius
+// hedges: count, then per hedge its height, width and point count, and the points (first absolute, then steps)
+const HG=[hedges.length]; for (const [p,h,w] of hedges){ HG.push(dm(h), dm(w), p.length); let px=0, pz=0; p.forEach((v,i)=>{ const x=dm(v[0]), z=dm(v[1]); HG.push(i?x-px:x, i?z-pz:z); px=x; pz=z; }); }
 // chimneys found in the laser scan (tools/roofs.mjs): x, z, base, top, width, depth in decimetres, angle in milliradians
 const CH=[]; if (roofs) roofs.forEach((r,i) => { if (r && blds[i].wall!==96 && !blds[i].noChim) for (const c of r.chims) if (!HAND.some(h=>Math.hypot(c[0]-h.x, c[1]-h.z)<h.skip)) CH.push(dm(c[0]), dm(c[1]), dm(c[2]), dm(c[3]), dm(c[4]), dm(c[5]), Math.round(c[6]*1000)); });
 console.log('chimneys', CH.length/7);
-const city = { v:1, origin:ORIGIN, bounds:BOUNDS, B, L, water:encList(water), spans:SP, lamps:LP, trees:TR, chim:CH, hand,
+const city = { v:1, origin:ORIGIN, bounds:BOUNDS, B, L, water:encList(water), spans:SP, lamps:LP, trees:TR, shrubs:SH, hedges:HG, lawns:encList(lawns), parks:encList(parks), chim:CH, hand,
   kerb:encList(kerbs.map(l=>[l])), mast:masts.flat().map(dm), paved:encList(paved),
   cars:cars.flatMap(c=>[dm(c[0]), dm(c[1]), Math.round(c[2]*1000)]), bikes:bikes.flatMap(c=>[dm(c[0]), dm(c[1]), Math.round(c[2]*1000)]),
   ferry:ferry.flat().map(dm),

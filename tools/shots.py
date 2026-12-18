@@ -93,8 +93,12 @@ VIEWS = {
     'facade_cornice': ([995, 14, 1465], [995, 18, 1491], 55),      # a cornice in two steps under the eave
     'facade_balcony': ([-1548, 4, 1178], [-1545, 12, 1201], 60),   # iron balconies from below
     'facade_blank': ([-110, 14, -950], [-153, 12, -994], 60),      # walls that were blank above BBR's storeys
+    'facade_modern': ([1295, 6, 1305], [1278, 13, 1322], 45),      # glazed doors behind a modern block's balconies
+    'hedge': ([929, 4, -1249], [933, 2.5, -1255], 60),             # clipped hedges by Langelinie
+    'shrubs': ([-1154, 4, -39], [-1140, 1.6, -25], 60),            # shrub beds and understorey in Ørstedsparken
+    'grass': ([-280, 2.6, -360], [-250, 1.8, -385], 60),           # Kongens Have's lawn, its blades close up
 }
-TIMED = ['nyhavn', 'harbour', 'high', 'down', 'nytorv', 'cars', 'cars_low', 'park', 'roofs']
+TIMED = ['nyhavn', 'harbour', 'high', 'down', 'nytorv', 'cars', 'cars_low', 'park', 'roofs', 'grass']
 
 
 class Server:
